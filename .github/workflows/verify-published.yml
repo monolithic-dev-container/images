@@ -212,7 +212,7 @@ jobs:
           platform: ${{ matrix.platform }}
 
   artifact:
-    name: ${{ needs.input.outputs.kind }} (stages 3 and 5)
+    name: Feature or Template (stages 3 and 5)
     needs: input
     if: ${{ (needs.input.outputs.kind == 'feature' || needs.input.outputs.kind == 'template') && needs.input.outputs.artifact != '' }}
     runs-on: ubuntu-24.04
