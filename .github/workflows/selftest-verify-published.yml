@@ -17,6 +17,9 @@ on:
       - .github/workflows/verify-published.yml
       - .github/workflows/selftest-verify-published.yml
   workflow_dispatch:
+  # TEMPORARY: removed before review
+  push:
+    branches: [claude/project-thread-bc5ji8]
 
 permissions:
   contents: read
@@ -116,6 +119,15 @@ jobs:
   call:
     name: reusable workflow call (stages 1-2)
     uses: ./.github/workflows/verify-published.yml
+    with:
+      kind: feature
+      artifact: ""
+    secrets: inherit
+
+  # TEMPORARY: the pinned form other repositories use; removed before review
+  call-pinned:
+    name: reusable workflow call pinned by SHA (stages 1-2)
+    uses: monolithic-dev-container/images/.github/workflows/verify-published.yml@7c2dd81066156eeb5d66d6d29a2def21ebcffedc
     with:
       kind: feature
       artifact: ""
