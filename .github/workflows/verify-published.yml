@@ -1,13 +1,37 @@
-name: Verify published image (clean room)
+name: Verify published (clean room)
 
 # Checks what is already public from a fresh runner with no registry
-# credentials: the repository history and files (stages 1-2), the image
-# manifest and labels (stage 3), and for each architecture the layer history
-# (stage 4) and selected files inside the image (stage 5).
+# credentials.
 #
-# The forbidden-word pattern comes from the FORBIDDEN_PATTERN repository
-# secret and is never written to this repository. Logs show only counts,
-# PASS/FAIL and where the hits are, never the matched text.
+#   kind: image     (a container image, such as the base image)
+#     stages 1-2  the repository history and files
+#     stage 3     the image manifest and labels
+#     stages 4-5  for each architecture, the layer history and selected
+#                 files inside the image
+#   kind: feature / template  (a Dev Container Feature or Template)
+#     stages 1-2  the repository history and files
+#     stage 3     the manifest, its annotations and the config
+#     stage 5     every file (and file name) in the tar layer
+#     Stage 4 does not apply: these artifacts have no layer history.
+#
+# Started by hand here (workflow_dispatch, base image), or called from other
+# repositories of this organization (workflow_call):
+#
+#   jobs:
+#     verify-published:
+#       uses: monolithic-dev-container/images/.github/workflows/verify-published.yml@<full commit SHA>
+#       with:
+#         kind: feature
+#         artifact: ghcr.io/monolithic-dev-container/features/<id>@sha256:<64 hex>
+#       secrets: inherit
+#
+# When called, stages 1-2 check the calling repository, and the artifact
+# must belong to the calling repository's owner. An empty artifact runs only
+# stages 1-2, for use as a pull request check.
+#
+# The forbidden-word pattern comes from the FORBIDDEN_PATTERN secret and is
+# never written to any repository. Logs show only counts, PASS/FAIL and where
+# the hits are, never the matched text.
 
 on:
   workflow_dispatch:
@@ -16,6 +40,22 @@ on:
         description: "Image to check, pinned by index digest (ghcr.io/<owner>/<name>@sha256:<64 hex>)"
         required: true
         type: string
+  workflow_call:
+    inputs:
+      kind:
+        description: "image, feature or template"
+        required: false
+        type: string
+        default: image
+      artifact:
+        description: "Reference pinned by digest (ghcr.io/<owner>/<name>@sha256:<64 hex>). For an image, the index digest. Empty: stages 1-2 only."
+        required: false
+        type: string
+        default: ""
+    secrets:
+      FORBIDDEN_PATTERN:
+        description: "Extended regular expression of forbidden words"
+        required: true
 
 permissions:
   contents: read
@@ -24,48 +64,72 @@ env:
   LC_ALL: C.UTF-8
 
 jobs:
+  input:
+    name: Validate input
+    runs-on: ubuntu-24.04
+    outputs:
+      kind: ${{ steps.check.outputs.kind }}
+      artifact: ${{ steps.check.outputs.artifact }}
+      image_repo: ${{ steps.check.outputs.image_repo }}
+    steps:
+      - name: Check kind and reference
+        id: check
+        env:
+          # workflow_dispatch has only "image"; workflow_call has "kind" and
+          # "artifact".
+          INPUT_KIND: ${{ inputs.kind || 'image' }}
+          INPUT_ARTIFACT: ${{ inputs.artifact || inputs.image || '' }}
+        run: |
+          set -euo pipefail
+          case "${INPUT_KIND}" in
+            image|feature|template) ;;
+            *) echo "ERROR: kind must be image, feature or template" >&2; exit 1 ;;
+          esac
+          echo "kind=${INPUT_KIND}" >> "${GITHUB_OUTPUT}"
+          if [ -z "${INPUT_ARTIFACT}" ]; then
+            echo "No artifact given: only stages 1-2 run."
+            exit 0
+          fi
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          re="^ghcr\.io/${owner}/[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*@sha256:[0-9a-f]{64}$"
+          if [[ ! "${INPUT_ARTIFACT}" =~ ${re} ]]; then
+            echo "ERROR: artifact must be ghcr.io/${owner}/<name>@sha256:<64 hex>" >&2
+            exit 1
+          fi
+          echo "artifact=${INPUT_ARTIFACT}" >> "${GITHUB_OUTPUT}"
+          echo "image_repo=${INPUT_ARTIFACT%@*}" >> "${GITHUB_OUTPUT}"
+
   repository:
     name: Repository (stages 1-2)
     runs-on: ubuntu-24.04
     steps:
+      # When called from another repository, this checks out the calling
+      # repository: the github context belongs to the caller.
       - name: Checkout repository with full history
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      # "$/" is this workflow's own repository at the commit that is running,
+      # also when another repository calls it pinned by SHA.
       - name: Stages 1-2
+        uses: $/.github/actions/verify-published
         env:
           FORBIDDEN_PATTERN: ${{ secrets.FORBIDDEN_PATTERN }}
-        run: bash .github/scripts/verify-published.sh repo "${GITHUB_WORKSPACE}"
+        with:
+          command: repo
+          target: ${{ github.workspace }}
 
   manifest:
     name: Manifest (stage 3)
+    needs: input
+    if: ${{ needs.input.outputs.kind == 'image' && needs.input.outputs.artifact != '' }}
     runs-on: ubuntu-24.04
     outputs:
-      image_repo: ${{ steps.input.outputs.image_repo }}
       amd64_digest: ${{ steps.stage3.outputs.amd64_digest }}
       arm64_digest: ${{ steps.stage3.outputs.arm64_digest }}
     steps:
-      - name: Validate image input
-        id: input
-        env:
-          INPUT_IMAGE: ${{ inputs.image }}
-        run: |
-          set -euo pipefail
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
-          re="^ghcr\.io/${owner}/[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*@sha256:[0-9a-f]{64}$"
-          if [[ ! "${INPUT_IMAGE}" =~ ${re} ]]; then
-            echo "ERROR: image must be ghcr.io/${owner}/<name>@sha256:<64 hex>" >&2
-            exit 1
-          fi
-          echo "image_repo=${INPUT_IMAGE%@*}" >> "${GITHUB_OUTPUT}"
-
-      - name: Checkout scripts
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
       - name: Use an empty Docker config (no registry credentials)
         run: |
           set -euo pipefail
@@ -76,16 +140,18 @@ jobs:
 
       - name: Stage 3
         id: stage3
+        uses: $/.github/actions/verify-published
         env:
           FORBIDDEN_PATTERN: ${{ secrets.FORBIDDEN_PATTERN }}
-          INPUT_IMAGE: ${{ inputs.image }}
-        run: bash .github/scripts/verify-published.sh manifest "${INPUT_IMAGE}"
+        with:
+          command: manifest
+          target: ${{ needs.input.outputs.artifact }}
 
   image:
     name: Image ${{ matrix.platform }} (stages 4-5)
-    needs: manifest
+    needs: [input, manifest]
     # Run even when stage 3 found hits, so that every stage is reported.
-    if: ${{ !cancelled() && needs.manifest.outputs.image_repo != '' }}
+    if: ${{ !cancelled() && needs.input.outputs.kind == 'image' && needs.input.outputs.image_repo != '' }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -98,11 +164,6 @@ jobs:
             arch: arm64
             runner: ubuntu-24.04-arm
     steps:
-      - name: Checkout scripts
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
       - name: Free disk space on standard runner
         run: |
           echo "=== Disk usage before cleanup ==="
@@ -127,10 +188,10 @@ jobs:
           echo '{}' > "${anon}/config.json"
           echo "DOCKER_CONFIG=${anon}" >> "${GITHUB_ENV}"
 
-      - name: Stages 4-5
+      - name: Check the platform digest
+        id: platform
         env:
-          FORBIDDEN_PATTERN: ${{ secrets.FORBIDDEN_PATTERN }}
-          IMAGE_REPO: ${{ needs.manifest.outputs.image_repo }}
+          IMAGE_REPO: ${{ needs.input.outputs.image_repo }}
           PLATFORM_DIGEST: ${{ needs.manifest.outputs[format('{0}_digest', matrix.arch)] }}
           PLATFORM: ${{ matrix.platform }}
         run: |
@@ -139,4 +200,30 @@ jobs:
             echo "ERROR: no manifest digest for ${PLATFORM} (see the stage 3 job)" >&2
             exit 1
           fi
-          bash .github/scripts/verify-published.sh image "${IMAGE_REPO}@${PLATFORM_DIGEST}" "${PLATFORM}"
+          echo "ref=${IMAGE_REPO}@${PLATFORM_DIGEST}" >> "${GITHUB_OUTPUT}"
+
+      - name: Stages 4-5
+        uses: $/.github/actions/verify-published
+        env:
+          FORBIDDEN_PATTERN: ${{ secrets.FORBIDDEN_PATTERN }}
+        with:
+          command: image
+          target: ${{ steps.platform.outputs.ref }}
+          platform: ${{ matrix.platform }}
+
+  artifact:
+    name: Feature or Template (stages 3 and 5)
+    needs: input
+    if: ${{ (needs.input.outputs.kind == 'feature' || needs.input.outputs.kind == 'template') && needs.input.outputs.artifact != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      # Reads the registry API with curl and no credentials; Docker is not
+      # used.
+      - name: Stages 3 and 5
+        uses: $/.github/actions/verify-published
+        env:
+          FORBIDDEN_PATTERN: ${{ secrets.FORBIDDEN_PATTERN }}
+        with:
+          command: artifact
+          kind: ${{ needs.input.outputs.kind }}
+          target: ${{ needs.input.outputs.artifact }}

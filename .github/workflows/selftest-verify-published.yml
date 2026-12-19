@@ -1,0 +1,122 @@
+name: Self-test verify-published
+
+# Tests the checker itself, not what this organization publishes.
+#
+# - artifact: runs verify-published.sh against public Dev Container
+#   artifacts of the devcontainers organization, pinned by digest, with test
+#   patterns written here instead of the FORBIDDEN_PATTERN secret. Each case
+#   says whether the check must pass or fail, and which stage must fail.
+#   Every case also checks that the matched text never reaches the output.
+# - call: calls verify-published.yml as a reusable workflow with no
+#   artifact (stages 1-2 only), the way other repositories call it.
+
+on:
+  pull_request:
+    paths:
+      - .github/actions/verify-published/**
+      - .github/workflows/verify-published.yml
+      - .github/workflows/selftest-verify-published.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LC_ALL: C.UTF-8
+  # devcontainers/features common-utils 2.7.2
+  FEATURE: ghcr.io/devcontainers/features/common-utils@sha256:08e5a6ad4b672301c2010944217aeea4f428a87f4349d9bbf8bc97211238674b
+  # devcontainers/templates debian 4.0.2
+  TEMPLATE: ghcr.io/devcontainers/templates/debian@sha256:1ad06ad9689083b38ab7e40abd6d3792a23b830d39f279f4fb814602cf3adc7f
+  # The base image index, which is not a Feature or a Template.
+  IMAGE: ghcr.io/monolithic-dev-container/base@sha256:0bfbe57f685f215d37bc829849e1dfa44bc88e00d48de33cb547bb04fb34f2d7
+
+jobs:
+  artifact:
+    name: artifact ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: feature, no match
+            kind: feature
+            target: FEATURE
+            pattern: selftest-no-such-word-zq
+            expect: pass
+            fail_stages: ""
+          - name: feature, match in annotations and files
+            kind: feature
+            target: FEATURE
+            pattern: common utilities
+            expect: fail
+            fail_stages: "3: grep|5: files in feature"
+          - name: template, no match
+            kind: template
+            target: TEMPLATE
+            pattern: selftest-no-such-word-zq
+            expect: pass
+            fail_stages: ""
+          - name: template, match in files
+            kind: template
+            target: TEMPLATE
+            pattern: mcr\.microsoft\.com/devcontainers/base
+            expect: fail
+            fail_stages: "5: files in template"
+          - name: feature checked as template
+            kind: template
+            target: FEATURE
+            pattern: selftest-no-such-word-zq
+            expect: fail
+            fail_stages: "3: artifact type"
+          - name: image index checked as feature
+            kind: feature
+            target: IMAGE
+            pattern: selftest-no-such-word-zq
+            expect: fail
+            fail_stages: "3: artifact type"
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run and check the result
+        env:
+          FORBIDDEN_PATTERN: ${{ matrix.pattern }}
+          KIND: ${{ matrix.kind }}
+          TARGET_VAR: ${{ matrix.target }}
+          EXPECT: ${{ matrix.expect }}
+          FAIL_STAGES: ${{ matrix.fail_stages }}
+        run: |
+          set -euo pipefail
+          target="${!TARGET_VAR}"
+          out="${RUNNER_TEMP}/out.txt"
+          rc=0
+          bash .github/actions/verify-published/verify-published.sh artifact "${KIND}" "${target}" > "${out}" 2>&1 || rc=$?
+          cat "${out}"
+          echo "exit code: ${rc}"
+          if [ "${EXPECT}" = "pass" ]; then
+            [ "${rc}" -eq 0 ] || { echo "SELFTEST FAIL: expected exit 0" >&2; exit 1; }
+            grep -q '^PASS \[5: files in ' "${out}" || { echo "SELFTEST FAIL: stage 5 did not pass" >&2; exit 1; }
+          else
+            [ "${rc}" -eq 1 ] || { echo "SELFTEST FAIL: expected exit 1" >&2; exit 1; }
+            IFS='|' read -r -a stages <<< "${FAIL_STAGES}"
+            for s in "${stages[@]}"; do
+              grep -q -F "FAIL [${s}" "${out}" || { echo "SELFTEST FAIL: no FAIL for stage ${s}" >&2; exit 1; }
+            done
+          fi
+          # The matched text must not appear in the output (only counts and
+          # paths do).
+          if grep -q -i -E -e "${FORBIDDEN_PATTERN}" "${out}"; then
+            echo "SELFTEST FAIL: the output contains matched text" >&2
+            exit 1
+          fi
+          echo "SELFTEST PASS"
+
+  call:
+    name: reusable workflow call (stages 1-2)
+    uses: ./.github/workflows/verify-published.yml
+    with:
+      kind: feature
+      artifact: ""
+    secrets: inherit
