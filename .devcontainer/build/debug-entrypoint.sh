@@ -14,7 +14,7 @@ Important:
   - supervisord Web UI (port 4222) is NOT accessible
 
 To start supervisord manually:
-  supervisord -c /etc/supervisor/supervisord.conf
+  supervisord -c "$(mdc-supervisord-config)"
 
 Note:
   supervisord -t is NOT a dry-run validation mode in this image.

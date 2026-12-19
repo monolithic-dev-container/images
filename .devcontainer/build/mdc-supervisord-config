@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# =============================================================================
+# mdc-supervisord-config
+# supervisord が読む設定ファイルを1つ選び、そのパスを標準出力に1行で書く。
+# 選んだ設定へ /etc/supervisor/supervisord.conf をリンクする（supervisorctl が既定で
+# 読む場所）。理由や警告は標準エラーに書く。s6 の supervisord サービスが起動のたびに呼ぶ。
+#
+# 選び方（契約 1。/etc/mdc/contract）:
+#   1. 旧来の形: <リポジトリ>/workloads/supervisord/project.conf があれば、それを使う。
+#      [supervisord] と [supervisorctl] の節が無ければ seed.conf（code-server だけ）。
+#      旧来の形では、Feature の断片も各自の conf.d も読まない。
+#   2. 重ねる形: project.conf が無ければ mdc-layered.conf を使う。
+#      Feature の断片（/etc/supervisor/features.d/*.conf）と、各自の断片
+#      （<リポジトリ>/workloads/supervisord/conf.d/*.conf）を [include] でこの順に読む。
+#   3. 2 が読めなければ安全モード: mdc-safe.conf（/etc/supervisor/safe.d/*.conf だけ）。
+#      それも読めなければ seed.conf。
+#
+# 「読めるか」は supervisord 自身の設定の読み込み（supervisor.options.ServerOptions の
+# realize）で確かめる。supervisord は起動しない。環境変数の展開（%(ENV_X)s）も、
+# 実際の起動と同じ環境で確かめる。
+# =============================================================================
+set -euo pipefail
+
+: "${UNAME:?UNAME is not set}"
+: "${MDC_REPO_ROOT:?MDC_REPO_ROOT is not set}"
+
+ETC=/etc/supervisor
+TARGET_CONF="${ETC}/supervisord.conf"
+SEED_CONF="${ETC}/seed.conf"
+LAYERED_CONF="${ETC}/mdc-layered.conf"
+SAFE_CONF="${ETC}/mdc-safe.conf"
+REPO_DIR="/home/${UNAME}/${MDC_REPO_ROOT}"
+PROJECT_CONF="${REPO_DIR}/workloads/supervisord/project.conf"
+USER_CONF_DIR="${REPO_DIR}/workloads/supervisord/conf.d"
+
+# supervisor のモジュールは Debian の python3 に入っている。mise の python が
+# PATH の先にあっても使わないよう、絶対パスで呼ぶ。
+PYTHON="${MDC_SUPERVISOR_PYTHON:-/usr/bin/python3}"
+
+log() { printf 'mdc-supervisord-config: %s\n' "$*" >&2; }
+
+# 設定を supervisord と同じ手順で読み込む。読めなければ理由を標準エラーに書いて 1 を返す。
+# 展開できない環境変数があると supervisor は使える変数名の一覧を全部出すので、そこは落とす。
+validate() {
+  local conf="$1" out
+  if out="$("$PYTHON" -W ignore - "$conf" 2>&1 <<'PY'
+import sys
+from supervisor.options import ServerOptions
+
+options = ServerOptions()
+options.realize(args=["-c", sys.argv[1]])
+PY
+  )"; then
+    return 0
+  fi
+  printf '%s\n' "$out" \
+    | sed -e 's/ Available names:.*$//' -e '/^For help, use/d' \
+    | sed -e 's/^/  /' >&2
+  return 1
+}
+
+choose() {
+  if [ -f "$PROJECT_CONF" ]; then
+    log "using the legacy single file: ${PROJECT_CONF}"
+    log "(Feature snippets and ${USER_CONF_DIR} are not read while project.conf exists)"
+    if grep -q '^\[supervisord\]' "$PROJECT_CONF" && grep -q '^\[supervisorctl\]' "$PROJECT_CONF"; then
+      echo "$PROJECT_CONF"
+    else
+      log "WARNING: SAFE MODE: project.conf lacks [supervisord] or [supervisorctl]; using ${SEED_CONF}"
+      echo "$SEED_CONF"
+    fi
+    return 0
+  fi
+
+  if validate "$LAYERED_CONF"; then
+    log "using ${LAYERED_CONF} (features.d, then ${USER_CONF_DIR})"
+    echo "$LAYERED_CONF"
+    return 0
+  fi
+
+  log "WARNING: SAFE MODE: the layered configuration above cannot be loaded"
+  log "  fix the snippet in /etc/supervisor/features.d/ or ${USER_CONF_DIR}/,"
+  log "  then restart: s6-svc -r /run/service/supervisord"
+  if validate "$SAFE_CONF"; then
+    log "using ${SAFE_CONF} (safe.d only)"
+    echo "$SAFE_CONF"
+    return 0
+  fi
+
+  log "WARNING: ${SAFE_CONF} cannot be loaded either; using ${SEED_CONF}"
+  echo "$SEED_CONF"
+}
+
+conf="$(choose)"
+ln -sfn "$conf" "$TARGET_CONF"
+echo "$conf"

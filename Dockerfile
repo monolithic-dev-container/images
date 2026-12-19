@@ -257,8 +257,11 @@ COPY .devcontainer/config/supervisord/seed.conf /etc/supervisor/seed.conf
 # seed.confはフォールバック用の最小限設定であり、頻繁に変更されないため、
 # 実行時エラーに任せる方針とする。
 
-# 注記: supervisordの実際の設定は workloads/supervisord/project.conf が使用される
-# docker-entrypoint.sh で project.conf → /etc/supervisor/supervisord.conf にシンボリックリンクされる
+# 注記: supervisordが実際に読む設定は、起動のたびに /usr/local/bin/mdc-supervisord-config が選ぶ。
+# 各自のリポジトリに workloads/supervisord/project.conf があれば旧来の形としてそれを使い、
+# 無ければ /etc/supervisor/mdc-layered.conf（Feature の断片と各自の断片を重ねる）を使う。
+# 選んだ設定へ /etc/supervisor/supervisord.conf をリンクする。
+# 新しい設定ファイルと選ぶスクリプトは、キャッシュを保つため Dockerfile の末尾でコピーする。
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Nginx: Web server and reverse proxy for Process Compose Dashboard
@@ -731,3 +734,28 @@ ENTRYPOINT ["/init"]
 COPY .devcontainer/config/autofs/mount.gocryptfs /sbin/mount.gocryptfs
 RUN chmod +x /sbin/mount.gocryptfs \
     && echo "/- /etc/auto.crypt-direct --timeout=300" >> /etc/auto.master
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Contract 1: places where Features and users plug services in
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# /etc/mdc/contract は、このベースイメージと Dev Container Feature の約束の版（整数）。
+# Feature の install.sh は、必要な版より低いベースではビルドを止める。
+# 置き場所など、約束を壊す変更をするときに版を上げる。
+#
+# 契約 1 の約束:
+#   - Feature が置く断片
+#       /etc/supervisor/features.d/*.conf      supervisord のサービス
+#       /etc/supervisor/safe.d/*.conf          supervisord の安全モードで動かすサービス
+#       /etc/process-compose/features.d/*.yaml process-compose のプロセス
+#       /etc/s6-overlay/s6-rc.d/<name>/ と user/contents.d/<name>
+#                                              s6 のサービス（root で動かす常駐・初期化）。
+#                                              依存先に使えるベースのサービスは
+#                                              docker-entrypoint（初期化の oneshot）
+#   - 各自のリポジトリに置く断片（Feature の断片の後に重なる）
+#       workloads/supervisord/conf.d/*.conf
+#       workloads/process-compose/*.yaml
+COPY .devcontainer/config/supervisord/layered.conf /etc/supervisor/mdc-layered.conf
+COPY .devcontainer/config/supervisord/safe.conf /etc/supervisor/mdc-safe.conf
+COPY --chmod=755 .devcontainer/build/mdc-supervisord-config .devcontainer/build/mdc-process-compose-files /usr/local/bin/
+RUN mkdir -p /etc/supervisor/features.d /etc/supervisor/safe.d /etc/process-compose/features.d /etc/mdc \
+    && echo 1 > /etc/mdc/contract

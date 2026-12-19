@@ -297,117 +297,17 @@ chown -h ${UNAME}:${GNAME} "${PYPJ_CONFIG_SYMLINK_PATH}"
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Phase 2: supervisord設定ファイルの検証とフォールバック
+# Phase 2-3: supervisord と process-compose の設定
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# どの設定を読むかは、各サービスの起動（s6 の run）のたびに選ぶ。
+# ここで一度だけ選ぶと、断片を直して s6-svc -r で再起動しても選び直されないため。
+#   supervisord     : /usr/local/bin/mdc-supervisord-config
+#   process-compose : /usr/local/bin/mdc-process-compose-files
 
 echo ""
-echo "🔍 Phase 2: Validating supervisord configuration..."
-
-UNAME=${UNAME:-$(whoami)}
-MDC_REPO_ROOT=${MDC_REPO_ROOT}
-
-PROJECT_CONF="/home/${UNAME}/${MDC_REPO_ROOT}/workloads/supervisord/project.conf"
-SEED_CONF="/etc/supervisor/seed.conf"
-TARGET_CONF="/etc/supervisor/supervisord.conf"
-
-if [ -f "${PROJECT_CONF}" ]; then
-  echo "  ✅ Found: ${PROJECT_CONF}"
-
-  rm -f "${TARGET_CONF}"
-  ln -sf "${PROJECT_CONF}" "${TARGET_CONF}"
-
-  # 設定ファイルの基本的な構文チェック（静的検証）
-  if grep -q "\[supervisord\]" "${PROJECT_CONF}" && grep -q "\[supervisorctl\]" "${PROJECT_CONF}"; then
-    echo "  ✅ project.conf appears valid"
-  else
-    echo ""
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "⚠️   WARNING: SUPERVISORD FALLBACK MODE"
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo ""
-    echo "workloads/supervisord/project.conf validation failed."
-    echo "Using seed config (code-server only)."
-    echo ""
-    echo "To fix and reload:"
-    echo "  1. Fix: workloads/supervisord/project.conf"
-    echo "  2. Restart: s6-svc -t /run/service/supervisord"
-    echo ""
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo ""
-
-    ln -sf "${SEED_CONF}" "${TARGET_CONF}"
-  fi
-else
-  echo ""
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  echo "⚠️   WARNING: SUPERVISORD FALLBACK MODE"
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  echo ""
-  echo "workloads/supervisord/project.conf not found."
-  echo "Using seed config (code-server only)."
-  echo ""
-  echo "To create and load:"
-  echo "  1. Create: workloads/supervisord/project.conf"
-  echo "  2. Restart: s6-svc -t /run/service/supervisord"
-  echo ""
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  echo ""
-
-  ln -sf "${SEED_CONF}" "${TARGET_CONF}"
-fi
-
-echo "  Using config: ${TARGET_CONF}"
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Phase 3: process-compose設定ファイルの検証とフォールバック
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-echo ""
-echo "🔍 Phase 3: Validating process-compose configuration..."
-
-UNAME=${UNAME:-$(whoami)}
-MDC_REPO_ROOT=${MDC_REPO_ROOT}
-
-PROJECT_YAML="/home/${UNAME}/${MDC_REPO_ROOT}/workloads/process-compose/project.yaml"
-SEED_YAML="/etc/process-compose/seed.yaml"
-TARGET_YAML="/etc/process-compose/process-compose.yaml"
-
-if [ -f "${PROJECT_YAML}" ]; then
-    echo "  ✅ Found: ${PROJECT_YAML}"
-
-    mkdir -p /etc/process-compose
-    ln -sf "${PROJECT_YAML}" "${TARGET_YAML}"
-
-    # YAML構文チェック（簡易）
-    if grep -q "^version:" "${PROJECT_YAML}" && grep -q "^processes:" "${PROJECT_YAML}"; then
-        echo "  ✅ project.yaml appears valid"
-    else
-        echo ""
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo "⚠️   WARNING: PROCESS-COMPOSE FALLBACK MODE"
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo ""
-        echo "workloads/process-compose/project.yaml validation failed."
-        echo "Using seed config (minimal setup)."
-        echo ""
-        echo "To fix and reload:"
-        echo "  1. Fix: workloads/process-compose/project.yaml"
-        echo "  2. Restart: s6-svc -t /run/service/process-compose"
-        echo ""
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo ""
-
-        ln -sf "${SEED_YAML}" "${TARGET_YAML}"
-    fi
-else
-    echo "  ⚠️  workloads/process-compose/project.yaml not found"
-    echo "  Using seed config (minimal setup)"
-
-    mkdir -p /etc/process-compose
-    ln -sf "${SEED_YAML}" "${TARGET_YAML}"
-fi
-
-echo "  Using config: ${TARGET_YAML}"
+echo "🔍 Phase 2-3: supervisord and process-compose choose their configuration when they start"
+echo "  supervisord    : /usr/local/bin/mdc-supervisord-config"
+echo "  process-compose: /usr/local/bin/mdc-process-compose-files"
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Phase 3.1: Nginx設定ファイルとHTMLのシンボリックリンク作成

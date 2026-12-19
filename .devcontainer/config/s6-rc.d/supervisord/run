@@ -1,4 +1,8 @@
 #!/command/with-contenv bash
 # s6-overlay の with-contenv で環境変数を読み込む
 set -euo pipefail
-exec /usr/bin/supervisord -c /etc/supervisor/supervisord.conf
+
+# 読む設定は起動のたびに選び直す（選び方は /usr/local/bin/mdc-supervisord-config の冒頭）。
+# 断片を直したあと s6-svc -r /run/service/supervisord で再起動すれば、選び直される。
+conf="$(/usr/local/bin/mdc-supervisord-config)"
+exec /usr/bin/supervisord -c "${conf}"

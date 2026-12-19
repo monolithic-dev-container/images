@@ -15,6 +15,26 @@ Pin by digest in your downstream `Dockerfile`:
 FROM ghcr.io/monolithic-dev-container/base@sha256:<digest>
 ```
 
+## Services: Features and your own snippets (contract 1)
+
+The image writes its contract version to `/etc/mdc/contract` (an integer, now `1`). A Dev Container Feature that relies on the layout below checks this number in its `install.sh` and stops the build when the base is older than it needs. The number goes up only when this layout changes in a way that breaks Features.
+
+supervisord and process-compose read service definitions from two places, in this order. A later file overrides the same section or process of an earlier one.
+
+| | Written by Features at build time | Kept in your repository (`/home/$UNAME/$MDC_REPO_ROOT`) |
+| --- | --- | --- |
+| supervisord | `/etc/supervisor/features.d/*.conf` | `workloads/supervisord/conf.d/*.conf` |
+| process-compose | `/etc/process-compose/features.d/*.yaml` | `workloads/process-compose/*.yaml` |
+| s6 (root services and init steps) | `/etc/s6-overlay/s6-rc.d/<name>/` plus `/etc/s6-overlay/s6-rc.d/user/contents.d/<name>` | — |
+
+A Feature that adds an s6 service may depend on the base's `docker-entrypoint` oneshot (`dependencies.d/docker-entrypoint`). Features must work from files in the image alone: `entrypoint`, `mounts`, `capAdd`, `privileged` and lifecycle commands in `devcontainer-feature.json` take effect only when a container is started from `devcontainer.json`, not when the image runs elsewhere (for example in a Kubernetes Pod).
+
+- supervisord reads `/etc/supervisor/mdc-layered.conf`, which pulls both places in with `[include]` (environment variables are expanded in the `files` value). To change one value of a Feature's service for yourself, put the same `[program:<name>]` section with only that key in your `conf.d`.
+- process-compose is started with `-f /etc/process-compose/seed.yaml`, then each Feature file, then each of your files, in name order.
+- Both are chosen again every time the service starts (`mdc-supervisord-config`, `mdc-process-compose-files`). After you edit a snippet, restart the service: `s6-svc -r /run/service/supervisord` or `s6-svc -r /run/service/process-compose`.
+- Safe mode: when the layered supervisord configuration cannot be loaded, supervisord starts with `/etc/supervisor/mdc-safe.conf`, which reads only `/etc/supervisor/safe.d/*.conf` (Features that give you an editor put a snippet there). When your process-compose files cannot be loaded together, they are left out and only the seed and Feature files are used. The container log says `SAFE MODE` and names the file that failed.
+- Legacy layout: if your repository has `workloads/supervisord/project.conf`, supervisord uses that single file as before and reads neither the Feature snippets nor `conf.d`. Remove `project.conf` to switch to the layered form. A legacy `workloads/process-compose/project.yaml` is simply one of your files and is layered on top of the Features.
+
 ## License
 
 MIT License. See [LICENSE](LICENSE).
