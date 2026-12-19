@@ -120,4 +120,3 @@ jobs:
       kind: feature
       artifact: ""
     secrets: inherit
-
