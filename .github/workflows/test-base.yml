@@ -1,0 +1,60 @@
+name: Test base image
+
+# Builds the base image from this branch, natively on amd64 and arm64, and
+# starts it with plain docker run (as docker compose or a Kubernetes Pod would)
+# to check how supervisord and process-compose choose their configuration:
+# layered, safe mode and the legacy single file. Nothing is
+# pushed.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Free disk space on standard runner
+        run: |
+          echo "=== Disk usage before cleanup ==="
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost \
+            /usr/share/swift \
+            /usr/local/.ghcup
+          docker image prune -af || true
+          echo "=== Disk usage after cleanup ==="
+          df -h /
+
+      # The default docker driver keeps the result in the local image store, so
+      # the image is not exported a second time.
+      - name: Build
+        run: |
+          set -euo pipefail
+          time docker build -t mdc-base:test .
+          docker image ls mdc-base:test
+          df -h /
+
+      - name: Start and check
+        run: bash .github/scripts/test-base.sh mdc-base:test
