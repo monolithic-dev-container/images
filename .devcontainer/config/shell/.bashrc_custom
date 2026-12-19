@@ -1,0 +1,83 @@
+echo "Loading custom Bash configuration..."
+
+# ステップ1: Bash履歴の基本挙動を設定
+shopt -s histappend
+
+# ステップ2: 真の複数行履歴を有効化（最重要）
+shopt -s cmdhist
+shopt -s lithist
+
+# ステップ3: 複数行履歴の永続化を有効化（最重要）
+# env.sh に移行済み
+
+# ステップ4: 事前実行フックフレームワークの読み込み
+[ -f ~/.bash_preexec ] && source ~/.bash_preexec
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# ステップ4.5: Atuin 設定ファイルの初期化（初回ログイン時のみ）
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# 注記: docker-entrypoint.sh では root コンテキストで実行されるため、
+#       ユーザー固有の設定ファイル作成は初回ログイン時に実行
+#
+# 重要: この初期化は冪等性があり、複数回実行しても安全です
+if [ "$(id -u)" -ne 0 ] && [ ! -f ~/.config/atuin/config.toml ] && command -v atuin >/dev/null 2>&1; then
+    echo "Initializing Atuin configuration for $(whoami)..."
+    mkdir -p ~/.config/atuin
+    mkdir -p ~/.local/share/atuin
+    cat > ~/.config/atuin/config.toml <<'EOF'
+# Atuin設定ファイル（ユーザー用）
+# コンテナ内でTZ=Asia/Tokyoが設定されているため、
+# timezoneはデフォルト値（"local"）を使用する
+sync_address = ""
+sync_frequency = "0"
+search_mode = "fuzzy"
+filter_mode = "host"
+filter_mode_shell_up_key_binding = "directory"
+style = "compact"
+inline_height = 25
+show_preview = true
+show_help = true
+history_filter = []
+show_stats = true
+EOF
+  echo "✅ Atuin configuration initialized."
+fi
+
+# ステップ5: Atuinの初期化（一般ユーザーのみ）
+if [ "$(id -u)" -ne 0 ] && command -v atuin >/dev/null 2>&1; then
+  eval "$(atuin init bash)"
+fi
+
+# mise の初期化（一般ユーザーのみ）
+if [ "$(id -u)" -ne 0 ] && command -v mise >/dev/null 2>&1; then
+  eval "$(mise activate bash)"
+fi
+
+# Claude Code 設定
+# export CLAUDE_CODE_USE_VERTEX=1
+# export ANTHROPIC_VERTEX_PROJECT_ID="${PROJECT_ID}"
+# export CLOUD_ML_REGION="${GCLOUD_REGION}"
+# # export CLAUDE_CODE_DISABLE_MOUSE=1
+# # export CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1
+# export CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1
+export CLAUDE_CODE_THRIFTY_SONIC=0
+
+# ccxray 設定
+# Claude Code と Anthropic API の往復を記録したいときだけ、次行のコメントを外して
+# シェルを開き直す。記録は http://<ホスト名>:${CCXRAY_DASHBOARD_PORT} で読む。
+# 戻すときはコメントに戻して開き直す。proxy は常駐したままでよい。
+# 外したあと ccxray 本体を手で起動しないこと。ccxray 自身がこの変数を転送先として
+# 読むため、自分自身へ転送する。起動は supervisord に任せる。
+# CCXRAY_PORT は Dockerfile の ENV と env.sh の両方から入る。番号は書かない。
+# export ANTHROPIC_BASE_URL="http://127.0.0.1:${CCXRAY_PORT}"
+
+# Bash履歴設定（すべてのシェルモードで有効）
+export HISTSIZE=10000
+export HISTFILESIZE=20000
+export HISTCONTROL=ignoredups:erasedups
+export HISTTIMEFORMAT="%F %T "
+
+# 環境固有の上書き設定（薄い Dockerfile 側が配置する）
+if [ -f ~/.bashrc_local ]; then
+  . ~/.bashrc_local
+fi

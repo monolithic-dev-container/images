@@ -1,0 +1,153 @@
+name: Build and push base image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to publish (e.g. v0.1.0-rc1)"
+        required: true
+        default: "v0.1.0-rc1"
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/base
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Validate tag input
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "${INPUT_TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "ERROR: Invalid tag '${INPUT_TAG}' (allowed: ^[A-Za-z0-9._-]+$)" >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space on standard runner
+        run: |
+          echo "=== Disk usage before cleanup ==="
+          df -h
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost \
+            /usr/share/swift \
+            /usr/local/.ghcup
+          docker image prune -af || true
+          echo "=== Disk usage after cleanup ==="
+          df -h
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: false
+          provenance: false
+          sbom: false
+          outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Export digest artifact
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          echo "${digest}" > "/tmp/digests/${{ matrix.arch }}.txt"
+          echo "Built ${{ matrix.platform }} -> ${digest}"
+
+      - name: Upload digest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.arch }}.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Create multi-arch manifest
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download digest artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Merge manifests into tag
+        id: merge
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${INPUT_TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "ERROR: Invalid tag '${INPUT_TAG}' (allowed: ^[A-Za-z0-9._-]+$)" >&2
+            exit 1
+          fi
+          AMD64_DIGEST="$(tr -d '[:space:]' < /tmp/digests/amd64.txt)"
+          ARM64_DIGEST="$(tr -d '[:space:]' < /tmp/digests/arm64.txt)"
+          TARGET_TAG="${IMAGE_NAME}:${INPUT_TAG}"
+
+          docker buildx imagetools create \
+            -t "${TARGET_TAG}" \
+            "${IMAGE_NAME}@${AMD64_DIGEST}" \
+            "${IMAGE_NAME}@${ARM64_DIGEST}"
+
+          INDEX_DIGEST="$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "${TARGET_TAG}" | tr -d '"')"
+          {
+            echo "## Published Multi-Arch Image"
+            echo ""
+            echo "- Tag: \`${TARGET_TAG}\`"
+            echo "- Index Digest: \`${IMAGE_NAME}@${INDEX_DIGEST}\`"
+            echo "- linux/amd64: \`${AMD64_DIGEST}\`"
+            echo "- linux/arm64: \`${ARM64_DIGEST}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
