@@ -1,0 +1,142 @@
+name: Verify published image (clean room)
+
+# Checks what is already public from a fresh runner with no registry
+# credentials: the repository history and files (stages 1-2), the image
+# manifest and labels (stage 3), and for each architecture the layer history
+# (stage 4) and selected files inside the image (stage 5).
+#
+# The forbidden-word pattern comes from the FORBIDDEN_PATTERN repository
+# secret and is never written to this repository. Logs show only counts,
+# PASS/FAIL and where the hits are, never the matched text.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "Image to check, pinned by index digest (ghcr.io/<owner>/<name>@sha256:<64 hex>)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  LC_ALL: C.UTF-8
+
+jobs:
+  repository:
+    name: Repository (stages 1-2)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Stages 1-2
+        env:
+          FORBIDDEN_PATTERN: ${{ secrets.FORBIDDEN_PATTERN }}
+        run: bash .github/scripts/verify-published.sh repo "${GITHUB_WORKSPACE}"
+
+  manifest:
+    name: Manifest (stage 3)
+    runs-on: ubuntu-24.04
+    outputs:
+      image_repo: ${{ steps.input.outputs.image_repo }}
+      amd64_digest: ${{ steps.stage3.outputs.amd64_digest }}
+      arm64_digest: ${{ steps.stage3.outputs.arm64_digest }}
+    steps:
+      - name: Validate image input
+        id: input
+        env:
+          INPUT_IMAGE: ${{ inputs.image }}
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          re="^ghcr\.io/${owner}/[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*@sha256:[0-9a-f]{64}$"
+          if [[ ! "${INPUT_IMAGE}" =~ ${re} ]]; then
+            echo "ERROR: image must be ghcr.io/${owner}/<name>@sha256:<64 hex>" >&2
+            exit 1
+          fi
+          echo "image_repo=${INPUT_IMAGE%@*}" >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Use an empty Docker config (no registry credentials)
+        run: |
+          set -euo pipefail
+          anon="${RUNNER_TEMP}/docker-config-anonymous"
+          mkdir -p "${anon}"
+          echo '{}' > "${anon}/config.json"
+          echo "DOCKER_CONFIG=${anon}" >> "${GITHUB_ENV}"
+
+      - name: Stage 3
+        id: stage3
+        env:
+          FORBIDDEN_PATTERN: ${{ secrets.FORBIDDEN_PATTERN }}
+          INPUT_IMAGE: ${{ inputs.image }}
+        run: bash .github/scripts/verify-published.sh manifest "${INPUT_IMAGE}"
+
+  image:
+    name: Image ${{ matrix.platform }} (stages 4-5)
+    needs: manifest
+    # Run even when stage 3 found hits, so that every stage is reported.
+    if: ${{ !cancelled() && needs.manifest.outputs.image_repo != '' }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Free disk space on standard runner
+        run: |
+          echo "=== Disk usage before cleanup ==="
+          df -h
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost \
+            /usr/share/swift \
+            /usr/local/.ghcup
+          docker image prune -af || true
+          echo "=== Disk usage after cleanup ==="
+          df -h
+
+      - name: Use an empty Docker config (no registry credentials)
+        run: |
+          set -euo pipefail
+          anon="${RUNNER_TEMP}/docker-config-anonymous"
+          mkdir -p "${anon}"
+          echo '{}' > "${anon}/config.json"
+          echo "DOCKER_CONFIG=${anon}" >> "${GITHUB_ENV}"
+
+      - name: Stages 4-5
+        env:
+          FORBIDDEN_PATTERN: ${{ secrets.FORBIDDEN_PATTERN }}
+          IMAGE_REPO: ${{ needs.manifest.outputs.image_repo }}
+          PLATFORM_DIGEST: ${{ needs.manifest.outputs[format('{0}_digest', matrix.arch)] }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${PLATFORM_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: no manifest digest for ${PLATFORM} (see the stage 3 job)" >&2
+            exit 1
+          fi
+          bash .github/scripts/verify-published.sh image "${IMAGE_REPO}@${PLATFORM_DIGEST}" "${PLATFORM}"
