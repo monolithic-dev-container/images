@@ -1,0 +1,49 @@
+name: Verify published (clean room)
+description: >-
+  Runs one part of verify-published.sh. The forbidden-word pattern is read
+  from the FORBIDDEN_PATTERN environment variable, which the calling step
+  sets from the secret of the same name.
+
+inputs:
+  command:
+    description: "repo, manifest, image or artifact"
+    required: true
+  target:
+    description: "repo: a git directory. manifest, image, artifact: a reference pinned by digest"
+    required: true
+  platform:
+    description: "image only: os/arch, such as linux/amd64"
+    required: false
+    default: ""
+  kind:
+    description: "artifact only: feature or template"
+    required: false
+    default: ""
+
+outputs:
+  amd64_digest:
+    description: "manifest only: the linux/amd64 manifest digest from the index"
+    value: ${{ steps.run.outputs.amd64_digest }}
+  arm64_digest:
+    description: "manifest only: the linux/arm64 manifest digest from the index"
+    value: ${{ steps.run.outputs.arm64_digest }}
+
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      env:
+        SCRIPT: ${{ github.action_path }}/verify-published.sh
+        COMMAND: ${{ inputs.command }}
+        TARGET: ${{ inputs.target }}
+        PLATFORM: ${{ inputs.platform }}
+        KIND: ${{ inputs.kind }}
+      run: |
+        set -euo pipefail
+        case "${COMMAND}" in
+          repo|manifest) bash "${SCRIPT}" "${COMMAND}" "${TARGET}" ;;
+          image) bash "${SCRIPT}" image "${TARGET}" "${PLATFORM}" ;;
+          artifact) bash "${SCRIPT}" artifact "${KIND}" "${TARGET}" ;;
+          *) echo "ERROR: unknown command ${COMMAND}" >&2; exit 2 ;;
+        esac

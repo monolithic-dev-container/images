@@ -19,9 +19,21 @@
 #   verify-published.sh image <image-repo@sha256:...> <os/arch>
 #       Stage 4: docker history --no-trunc
 #       Stage 5: docker create + docker cp of selected paths, then grep
+#   verify-published.sh artifact {feature|template} <ghcr.io/...@sha256:...>
+#       For a Dev Container Feature or Template (an OCI artifact whose layer
+#       is a tar file, with no layer history), read from the registry API
+#       without credentials:
+#       Stage 3: the manifest, its annotations and the config blob
+#       Stage 5: every file in every layer, file names included
+#       Stage 4 does not apply: these artifacts have no layer history.
 set -euo pipefail
 
 export LC_ALL=C.UTF-8
+
+# Largest layer that stage 5 downloads for a Feature or Template. Published
+# Features and Templates are a few hundred KB; anything near this limit is not
+# one and fails the check.
+ARTIFACT_MAX_LAYER_BYTES=$((256 * 1024 * 1024))
 
 # Paths copied out of the image in stage 5. If any of them cannot be copied,
 # or nothing is copied at all, stage 5 fails.
@@ -159,9 +171,9 @@ cmd_repo() {
   local refs=() hit_paths=()
   mapfile -t refs < <(git -C "${repo_dir}" for-each-ref --format='%(refname)' refs/remotes refs/tags \
     | grep -v -E '/HEAD$' || true)
-  if [ "${#refs[@]}" -eq 0 ]; then
-    refs=(HEAD)
-  fi
+  # HEAD as well: on a pull request it is the merge commit, which no branch
+  # or tag points to.
+  refs+=(HEAD)
   total=0
   # git grep prints "<ref>:<path>:<count>" for each tree when given -c.
   local rc=0
@@ -306,6 +318,210 @@ cmd_image() {
   write_summary "${title}"
 }
 
+# ---------------------------------------------------------------------------
+# Dev Container Features and Templates (OCI artifacts)
+# ---------------------------------------------------------------------------
+
+REG_HOST=""
+REG_NAME=""
+REG_DIGEST=""
+REG_TOKEN=""
+
+# Splits <host>/<name>@sha256:<hex> into REG_HOST, REG_NAME and REG_DIGEST.
+# Anything else stops the script.
+parse_artifact_ref() {
+  local ref="$1"
+  if [[ ! "${ref}" =~ ^([a-z0-9.-]+)/([a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*)@(sha256:[0-9a-f]{64})$ ]]; then
+    log "ERROR: artifact must be <registry>/<name>@sha256:<64 hex>" >&2
+    exit 2
+  fi
+  REG_HOST="${BASH_REMATCH[1]}"
+  REG_NAME="${BASH_REMATCH[2]}"
+  REG_DIGEST="${BASH_REMATCH[6]}"
+}
+
+# Reads the anonymous pull token that the registry offers in its
+# WWW-Authenticate challenge. No credentials are sent at any point: a registry
+# that only serves signed-in users fails here, which is what this check is for.
+anonymous_token() {
+  local probe="https://${REG_HOST}/v2/${REG_NAME}/manifests/$1"
+  local headers="${WORK}/challenge.txt" code
+  code="$(curl -sS -o /dev/null -D "${headers}" -w '%{http_code}' "${probe}")" || return 1
+  if [ "${code}" = "200" ]; then
+    REG_TOKEN=""
+    return 0
+  fi
+  [ "${code}" = "401" ] || return 1
+  local challenge realm service scope
+  challenge="$(grep -i '^www-authenticate:' "${headers}" | head -n 1 | tr -d '\r')"
+  realm="$(printf '%s' "${challenge}" | sed -n 's/.*realm="\([^"]*\)".*/\1/p')"
+  service="$(printf '%s' "${challenge}" | sed -n 's/.*service="\([^"]*\)".*/\1/p')"
+  scope="$(printf '%s' "${challenge}" | sed -n 's/.*scope="\([^"]*\)".*/\1/p')"
+  [[ "${realm}" =~ ^https:// ]] || return 1
+  REG_TOKEN="$(curl -fsS -G "${realm}" \
+    --data-urlencode "service=${service}" \
+    --data-urlencode "scope=${scope:-repository:${REG_NAME}:pull}" \
+    | jq -r '.token // .access_token // empty')" || return 1
+  [ -n "${REG_TOKEN}" ]
+}
+
+# registry_get <path under /v2/<name>/> <output file> [extra curl args...]
+registry_get() {
+  local path="$1" out="$2"
+  shift 2
+  local auth=()
+  if [ -n "${REG_TOKEN}" ]; then
+    auth=(-H "Authorization: Bearer ${REG_TOKEN}")
+  fi
+  # -L: blobs are served by a redirect to storage. curl does not send the
+  # Authorization header to a different host after a redirect.
+  curl -fsSL "${auth[@]}" "$@" -o "${out}" "https://${REG_HOST}/v2/${REG_NAME}/${path}"
+}
+
+# Fails unless the file's sha256 is the expected digest.
+digest_matches() {
+  local file="$1" digest="$2" actual
+  actual="sha256:$(sha256sum "${file}" | cut -d ' ' -f 1)"
+  [ "${actual}" = "${digest}" ]
+}
+
+cmd_artifact() {
+  local kind="$1" ref="$2"
+  local work="${WORK}"
+  local title="Dev Container ${kind} (stages 3 and 5)"
+  parse_artifact_ref "${ref}"
+  local digest="${REG_DIGEST}"
+
+  # Stage 3: manifest, annotations and config, read without credentials.
+  if ! anonymous_token "${digest}"; then
+    record "3: registry access" "FAIL" "-" "could not get an anonymous pull token"
+    write_summary "${title}"
+    exit 1
+  fi
+  if ! registry_get "manifests/${digest}" "${work}/manifest.json" \
+      -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json'; then
+    record "3: manifest" "FAIL" "-" "could not read the manifest without credentials"
+    write_summary "${title}"
+    exit 1
+  fi
+  if ! digest_matches "${work}/manifest.json" "${digest}"; then
+    record "3: manifest" "FAIL" "-" "the manifest does not match ${digest}"
+    write_summary "${title}"
+    exit 1
+  fi
+
+  # The artifact must be what the caller says it is. A Feature and a Template
+  # are a single OCI manifest whose config media type is
+  # application/vnd.devcontainers and whose layers are named
+  # devcontainer-<kind>-<id>.tgz.
+  local mt cfg_mt cfg_digest layer_count bad_titles
+  mt="$(jq -r '.mediaType // empty' "${work}/manifest.json")"
+  cfg_mt="$(jq -r '.config.mediaType // empty' "${work}/manifest.json")"
+  cfg_digest="$(jq -r '.config.digest // empty' "${work}/manifest.json")"
+  layer_count="$(jq -r '(.layers // []) | length' "${work}/manifest.json")"
+  bad_titles="$(jq -r --arg prefix "devcontainer-${kind}-" \
+    '[(.layers // [])[] | (.annotations["org.opencontainers.image.title"] // "") | select(startswith($prefix) | not)] | length' \
+    "${work}/manifest.json")"
+  if [ "${mt}" != "application/vnd.oci.image.manifest.v1+json" ] \
+      || [ "${cfg_mt}" != "application/vnd.devcontainers" ] \
+      || [ "${layer_count}" -lt 1 ] || [ "${bad_titles}" -ne 0 ]; then
+    record "3: artifact type" "FAIL" "-" "not a Dev Container ${kind} (manifest ${mt:-?}, config ${cfg_mt:-?}, ${layer_count} layer(s))"
+    write_summary "${title}"
+    exit 1
+  fi
+  record "3: artifact type" "PASS" 0 "Dev Container ${kind}, ${layer_count} layer(s)"
+
+  # The text that stage 3 searches: the raw manifest, every annotation decoded
+  # (dev.containers.metadata is JSON stored as an escaped string) and the
+  # config blob.
+  {
+    cat "${work}/manifest.json"
+    printf '\n'
+    jq -r '(.annotations // {}), (.layers[].annotations // {}) | to_entries[] | "\(.key)=\(.value)"' \
+      "${work}/manifest.json"
+  } > "${work}/stage3.txt"
+  local scope="manifest, annotations and config"
+  if [[ ! "${cfg_digest}" =~ ^sha256:[0-9a-f]{64}$ ]] \
+      || ! registry_get "blobs/${cfg_digest}" "${work}/config.blob" \
+      || ! digest_matches "${work}/config.blob" "${cfg_digest}"; then
+    record "3: config blob" "FAIL" "-" "could not read the config without credentials"
+    scope="manifest and annotations"
+  else
+    cat "${work}/config.blob" >> "${work}/stage3.txt"
+  fi
+  local n
+  n="$(count_hits "${work}/stage3.txt")"
+  if [ "${n}" -eq 0 ]; then
+    record "3: grep ${scope}" "PASS" 0 "read without credentials"
+  else
+    record "3: grep ${scope}" "FAIL" "${n}" "match in ${scope}"
+  fi
+
+  # Stage 5: download every layer, check its digest, unpack it and search
+  # every file and every file name in it.
+  local fsdir="${work}/fs"
+  mkdir -p "${fsdir}"
+  local i layer_digest layer_size layer_dir failed_layers=()
+  for ((i = 0; i < layer_count; i++)); do
+    layer_digest="$(jq -r --argjson i "${i}" '.layers[$i].digest' "${work}/manifest.json")"
+    layer_size="$(jq -r --argjson i "${i}" '.layers[$i].size' "${work}/manifest.json")"
+    layer_dir="${fsdir}/layer-${i}"
+    mkdir -p "${layer_dir}"
+    if [[ ! "${layer_digest}" =~ ^sha256:[0-9a-f]{64}$ ]] \
+        || [[ ! "${layer_size}" =~ ^[0-9]+$ ]] \
+        || [ "${layer_size}" -gt "${ARTIFACT_MAX_LAYER_BYTES}" ] \
+        || ! registry_get "blobs/${layer_digest}" "${work}/layer-${i}.tar" \
+             --max-filesize "${ARTIFACT_MAX_LAYER_BYTES}" \
+        || ! digest_matches "${work}/layer-${i}.tar" "${layer_digest}"; then
+      failed_layers+=("layer ${i}: download")
+      continue
+    fi
+    # GNU tar detects gzip by itself, drops leading "/" and refuses ".."
+    # members. Owners and modes from the archive are not kept.
+    if ! tar -x -f "${work}/layer-${i}.tar" -C "${layer_dir}" \
+        --no-same-owner --no-same-permissions 2>"${work}/tar-err.txt"; then
+      failed_layers+=("layer ${i}: unpack")
+      continue
+    fi
+  done
+  chmod -R u+rwX "${fsdir}"
+
+  local file_count
+  file_count="$(find "${fsdir}" -type f | wc -l | tr -d ' ')"
+  if [ "${#failed_layers[@]}" -gt 0 ]; then
+    record "5: files in ${kind}" "FAIL" "-" "could not read: $(join_list "${failed_layers[@]}")"
+  elif [ "${file_count}" -eq 0 ]; then
+    record "5: files in ${kind}" "FAIL" "-" "the layers hold no files"
+  else
+    local hit_paths=() total=0 line rc=0
+    (cd "${fsdir}" && grep -r -c -I -i -E -e "${FORBIDDEN_PATTERN}" .) > "${work}/fs-grep.txt" 2>/dev/null || rc=$?
+    while IFS= read -r line; do
+      n="${line##*:}"
+      [ "${n}" -gt 0 ] || continue
+      total=$((total + n))
+      line="${line%:*}"
+      hit_paths+=("${line#./}")
+    done < "${work}/fs-grep.txt"
+    # File and directory names, so that a name alone is also caught.
+    (cd "${fsdir}" && find . -mindepth 2 -print) > "${work}/names.txt"
+    local name_hits=0
+    name_hits="$(count_hits "${work}/names.txt")"
+    if [ "${name_hits}" -gt 0 ]; then
+      total=$((total + name_hits))
+      hit_paths+=("${name_hits} file or directory name(s)")
+    fi
+    if [ "${rc}" -gt 1 ]; then
+      record "5: files in ${kind}" "FAIL" "-" "some unpacked files could not be read"
+    elif [ "${total}" -eq 0 ]; then
+      record "5: files in ${kind}" "PASS" 0 "${file_count} files in ${layer_count} layer(s)"
+    else
+      record "5: files in ${kind}" "FAIL" "${total}" "files: $(join_list "${hit_paths[@]}")"
+    fi
+  fi
+
+  write_summary "${title}"
+}
+
 main() {
   local sub="${1:-}"
   case "${sub}" in
@@ -324,8 +540,17 @@ main() {
       require_pattern
       cmd_image "$2" "$3"
       ;;
+    artifact)
+      [ $# -eq 3 ] || { log "Usage: $0 artifact {feature|template} <registry/name@sha256:...>" >&2; exit 2; }
+      case "$2" in
+        feature|template) ;;
+        *) log "ERROR: artifact kind must be feature or template" >&2; exit 2 ;;
+      esac
+      require_pattern
+      cmd_artifact "$2" "$3"
+      ;;
     *)
-      log "Usage: $0 {repo|manifest|image} ..." >&2
+      log "Usage: $0 {repo|manifest|image|artifact} ..." >&2
       exit 2
       ;;
   esac
