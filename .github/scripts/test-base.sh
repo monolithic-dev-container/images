@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Starts a locally built base image with plain docker run (as docker compose
+# does, with UNAME, MDC_REPO_ROOT and the workspace bind-mounted) and checks
+# how supervisord and process-compose choose their configuration:
+#   - layered: Feature snippets, then the user's snippets
+#   - safe mode: a broken user snippet is left out
+#   - legacy: workloads/supervisord/project.conf is used as the single file
+#
+# Usage: test-base.sh <image>
+set -uo pipefail
+
+IMG="${1:?usage: test-base.sh <image>}"
+WORK="$(mktemp -d)"
+pass=0
+fail=0
+rows=()
+
+ok() { echo "PASS: $*"; pass=$((pass + 1)); rows+=("| PASS | $* |"); }
+ng() { echo "FAIL: $*"; fail=$((fail + 1)); rows+=("| FAIL | $* |"); }
+expect() { if [ "$2" = "$3" ]; then ok "$1 = $2"; else ng "$1: got '$2', want '$3'"; fi; }
+
+cleanup() {
+  docker rm -f mdc-t >/dev/null 2>&1 || true
+  rm -rf "${WORK}" 2>/dev/null || sudo rm -rf "${WORK}"
+}
+trap cleanup EXIT
+
+sv() { docker exec mdc-t supervisorctl -c /etc/supervisor/supervisord.conf "$@" 2>/dev/null; }
+
+# Waits until supervisord answers (exit 4 = cannot connect, 2 = no config yet).
+wait_up() {
+  local i rc
+  for i in $(seq 1 180); do
+    sv status >/dev/null
+    rc=$?
+    if [ "${rc}" -ne 4 ] && [ "${rc}" -ne 2 ]; then
+      echo "supervisord answered after ${i}s"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "supervisord did not answer within 180s; container log:"
+  docker logs mdc-t 2>&1 | tail -n 60
+  return 1
+}
+
+# Prints the program's state once it has left STARTING (up to 30 s).
+state_of() {
+  local i st=""
+  for i in $(seq 1 30); do
+    st="$(sv status "$1" | awk '{print $2}')"
+    [ "${st}" != "STARTING" ] && [ -n "${st}" ] && break
+    sleep 1
+  done
+  echo "${st}"
+}
+
+pc_processes() {
+  local port
+  port="$(docker exec mdc-t printenv PROCESS_COMPOSE_PORT)"
+  docker exec -u mdc mdc-t process-compose process list -p "${port}" 2>/dev/null | awk '{print $1}' | sort | tr '\n' ' '
+}
+
+run() { # run <workspace dir>
+  docker rm -f mdc-t >/dev/null 2>&1 || true
+  docker run -d --name mdc-t -e UNAME=mdc -e GNAME=mdc -e MDC_REPO_ROOT=ws \
+    -v "$1:/home/mdc/ws" "${IMG}" >/dev/null
+  wait_up
+}
+
+# ---------------------------------------------------------------------------
+# 1. Layered: Feature snippets, then the user's snippets
+# ---------------------------------------------------------------------------
+ws="${WORK}/layered"
+mkdir -p "${ws}/workloads/supervisord/conf.d" "${ws}/workloads/process-compose"
+printf '[program:mine]\ncommand=sleep 200000\nuser=%%(ENV_UNAME)s\n' > "${ws}/workloads/supervisord/conf.d/mine.conf"
+printf 'version: "0.5"\nprocesses:\n  mineproc:\n    command: "sleep 200000"\n' > "${ws}/workloads/process-compose/mine.yaml"
+chmod -R a+rX "${ws}"
+if run "${ws}"; then
+  expect "contract" "$(docker exec mdc-t cat /etc/mdc/contract)" "1"
+  expect "supervisord config" "$(docker exec mdc-t readlink /etc/supervisor/supervisord.conf)" "/etc/supervisor/mdc-layered.conf"
+  expect "user's supervisord program" "$(state_of mine)" "RUNNING"
+  case "$(pc_processes)" in *mineproc*) ok "user's process-compose process listed";; *) ng "process-compose processes: '$(pc_processes)'";; esac
+else
+  ng "did not come up (layered)"
+fi
+
+# ---------------------------------------------------------------------------
+# 2. Safe mode: a broken user snippet is left out
+# ---------------------------------------------------------------------------
+ws="${WORK}/broken"
+mkdir -p "${ws}/workloads/supervisord/conf.d" "${ws}/workloads/process-compose"
+printf '[program:broken]\nautostart=true\n' > "${ws}/workloads/supervisord/conf.d/broken.conf"
+printf 'version: "0.5"\nprocesses:\n  bad:\n    command: x\n    depends_on:\n      nope:\n        condition: process_started\n' > "${ws}/workloads/process-compose/bad.yaml"
+chmod -R a+rX "${ws}"
+if run "${ws}"; then
+  expect "supervisord config (safe mode)" "$(docker exec mdc-t readlink /etc/supervisor/supervisord.conf)" "/etc/supervisor/mdc-safe.conf"
+  sleep 3
+  if docker logs mdc-t 2>&1 | grep -q 'mdc-process-compose-files: WARNING: SAFE MODE'; then ok "process-compose left the broken file out"; else ng "no process-compose safe mode in the log"; fi
+else
+  ng "did not come up (safe mode)"
+fi
+
+# ---------------------------------------------------------------------------
+# 3. Legacy single file
+# ---------------------------------------------------------------------------
+ws="${WORK}/legacy"
+mkdir -p "${ws}/workloads/supervisord"
+cat > "${ws}/workloads/supervisord/project.conf" <<'CONF'
+[unix_http_server]
+file=/var/run/supervisor.sock
+[supervisord]
+nodaemon=true
+user=root
+logfile=/dev/stdout
+logfile_maxbytes=0
+[rpcinterface:supervisor]
+supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+[supervisorctl]
+serverurl=unix:///var/run/supervisor.sock
+[program:legacy]
+command=sleep 400000
+CONF
+chmod -R a+rX "${ws}"
+if run "${ws}"; then
+  expect "legacy config" "$(docker exec mdc-t readlink /etc/supervisor/supervisord.conf)" "/home/mdc/ws/workloads/supervisord/project.conf"
+  expect "legacy program" "$(state_of legacy)" "RUNNING"
+else
+  ng "did not come up (legacy)"
+fi
+
+{
+  echo "### Checks ($(uname -m))"
+  echo ""
+  echo "| Result | Check |"
+  echo "| --- | --- |"
+  printf '%s\n' "${rows[@]}"
+} >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+echo "RESULT: pass=${pass} fail=${fail}"
+[ "${fail}" -eq 0 ]

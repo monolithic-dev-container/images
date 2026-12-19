@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# =============================================================================
+# mdc-process-compose-files
+# process-compose に -f で渡す設定ファイルを、重ねる順に1行ずつ標準出力に書く。
+# 理由や警告は標準エラーに書く。s6 の process-compose サービスが、起動のたびに
+# 実行ユーザー（UNAME）の権限で呼ぶ。
+#
+# 重ねる順（契約 1。/etc/mdc/contract）:
+#   1. /etc/process-compose/seed.yaml
+#   2. /etc/process-compose/features.d/*.yaml   Dev Container Feature が置く断片（名前順）
+#   3. <リポジトリ>/workloads/process-compose/*.yaml   各自の断片（名前順）
+#      旧来の project.yaml も 3 に入るので、そのまま重なる。
+#
+# process-compose は、-f で指定した順にファイルを重ね、後の値が前の値を上書きする。
+# 全部を重ねて process-compose up --dry-run で確かめ、通らなければ 3 を外す。
+# それも通らなければ 1 だけにする（安全モード）。
+# =============================================================================
+set -euo pipefail
+
+: "${UNAME:?UNAME is not set}"
+: "${MDC_REPO_ROOT:?MDC_REPO_ROOT is not set}"
+
+PROCESS_COMPOSE="${MDC_PROCESS_COMPOSE_BIN:-/usr/local/bin/process-compose}"
+SEED_YAML=/etc/process-compose/seed.yaml
+FEATURE_DIR=/etc/process-compose/features.d
+USER_DIR="/home/${UNAME}/${MDC_REPO_ROOT}/workloads/process-compose"
+
+log() { printf 'mdc-process-compose-files: %s\n' "$*" >&2; }
+
+list_yaml() {
+  local dir="$1"
+  [ -d "$dir" ] || return 0
+  find "$dir" -maxdepth 1 -type f -name '*.yaml' -print0 | sort -z | tr '\0' '\n'
+}
+
+validate() {
+  local args=() f out
+  for f in "$@"; do
+    args+=(-f "$f")
+  done
+  if out="$("$PROCESS_COMPOSE" up --dry-run -t=false "${args[@]}" 2>&1)"; then
+    return 0
+  fi
+  printf '%s\n' "$out" | grep -v '"level":"debug"' | tail -n 5 | sed -e 's/^/  /' >&2
+  return 1
+}
+
+feature_files=()
+user_files=()
+while IFS= read -r f; do [ -n "$f" ] && feature_files+=("$f"); done < <(list_yaml "$FEATURE_DIR")
+while IFS= read -r f; do [ -n "$f" ] && user_files+=("$f"); done < <(list_yaml "$USER_DIR")
+
+all=("$SEED_YAML" "${feature_files[@]}" "${user_files[@]}")
+if validate "${all[@]}"; then
+  chosen=("${all[@]}")
+else
+  log "WARNING: SAFE MODE: the files in ${USER_DIR} cannot be loaded together; leaving them out"
+  log "  fix them, then restart: s6-svc -r /run/service/process-compose"
+  base=("$SEED_YAML" "${feature_files[@]}")
+  if validate "${base[@]}"; then
+    chosen=("${base[@]}")
+  else
+    log "WARNING: the Feature files in ${FEATURE_DIR} cannot be loaded either; using ${SEED_YAML} only"
+    chosen=("$SEED_YAML")
+  fi
+fi
+
+log "files: ${chosen[*]}"
+printf '%s\n' "${chosen[@]}"

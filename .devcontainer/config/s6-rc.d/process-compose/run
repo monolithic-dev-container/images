@@ -8,5 +8,12 @@ set -euo pipefail
 # これにより、子プロセス（npm, Python等）が ${HOME} を正しく参照できる
 export HOME=/home/${UNAME}
 
+# 重ねる設定ファイルは起動のたびに選び直す（選び方は /usr/local/bin/mdc-process-compose-files の冒頭）。
+# 実際に動かすのと同じユーザーで確かめる。
+config_args=()
+while IFS= read -r f; do
+  [ -n "${f}" ] && config_args+=(-f "${f}")
+done < <(/command/s6-setuidgid "${UNAME}" /usr/local/bin/mdc-process-compose-files)
+
 # 重要: s6-setuidgid は絶対パスで指定（mise PATH が優先されて /command が見つからないため）
-exec /command/s6-setuidgid ${UNAME} /usr/local/bin/process-compose -t=false -p ${PROCESS_COMPOSE_PORT} -f /etc/process-compose/process-compose.yaml
+exec /command/s6-setuidgid "${UNAME}" /usr/local/bin/process-compose -t=false -p "${PROCESS_COMPOSE_PORT}" "${config_args[@]}"
