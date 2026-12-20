@@ -36,7 +36,9 @@ export LC_ALL=C.UTF-8
 ARTIFACT_MAX_LAYER_BYTES=$((256 * 1024 * 1024))
 
 # Paths copied out of the image in stage 5. If any of them cannot be copied,
-# or nothing is copied at all, stage 5 fails.
+# or nothing is copied at all, stage 5 fails. From base v0.2.0 on, the
+# gocryptfs mount helper comes from the encrypted-dirs Feature, whose files
+# are checked when that Feature is published.
 STAGE5_TARGETS=(
   /etc/s6-overlay
   /etc/supervisor
@@ -44,7 +46,6 @@ STAGE5_TARGETS=(
   /etc/skel
   /etc/apt/sources.list.d
   /usr/local/bin
-  /sbin/mount.gocryptfs
 )
 
 fail_count=0
