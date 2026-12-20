@@ -68,12 +68,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Step 2: Add Docker, GitHub CLI, and Google Cloud SDK repositories
+# Step 2: Add GitHub CLI and Google Cloud SDK repositories
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-RUN curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/debian $(lsb_release -cs) stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null \
-    && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg \
+RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg \
     && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | tee /etc/apt/sources.list.d/github-cli.list > /dev/null \
     && curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg | gpg --dearmor -o /usr/share/keyrings/google-cloud.gpg \
@@ -86,12 +84,10 @@ RUN curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /
 
 RUN apt-get update \
     && apt-get install --no-install-recommends -y \
-      # autofs (for access-driven crypt mounts)
-      autofs \
       # C/C++ build tools (for native module compilation)
       build-essential \
-      # CLI for Docker and GitHub
-      docker-ce-cli docker-compose-plugin gh \
+      # GitHub CLI
+      gh \
       # Certificate utils
       libnss3-tools \
       # GUI/runtime deps for Claude Code History Viewer
@@ -142,10 +138,6 @@ RUN apt-get update \
       nginx \
       # bubblewrap: Linux sandbox backend for Codex
       bubblewrap \
-      # fuse3: FUSE support for gocryptfs (crypt-mount)
-      fuse3 \
-      # socat: docker-host.sock -> docker.sock の境界プロキシ中継
-      socat \
     # Clean up apt
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
@@ -231,7 +223,6 @@ ENV S6_CMD_WAIT_FOR_SERVICES_MAXTIME=60000
 COPY .devcontainer/config/cont-init.d/10-setup-mise-env/ /etc/s6-overlay/s6-rc.d/10-setup-mise-env/
 # 実際のスクリプト本体を scripts/ にコピー
 COPY --chmod=755 .devcontainer/config/cont-init.d/10-setup-mise-env.sh /etc/s6-overlay/scripts/10-setup-mise-env.sh
-COPY --chmod=755 .devcontainer/config/s6-overlay/scripts/autofs-setup.sh /etc/s6-overlay/scripts/autofs-setup.sh
 # user bundle に登録（空ファイルを作成）
 RUN touch /etc/s6-overlay/s6-rc.d/user/contents.d/10-setup-mise-env
 
@@ -333,13 +324,6 @@ RUN mkdir -p /etc/process-compose
 COPY .devcontainer/config/process-compose/seed.yaml /etc/process-compose/seed.yaml
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Editor: code server
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-# Install code-server
-RUN curl -fsSL https://code-server.dev/install.sh | sh
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Claude Code History Viewer
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -382,41 +366,6 @@ RUN chmod +x /usr/local/bin/duckdb && \
         chmod +x /usr/local/bin/xsv && \
         rm -f /tmp/xsv.tar.gz; \
     fi
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Encryption tools: gocryptfs + age (for confidential directory management)
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# gocryptfs: FUSE-based transparent encryption
-# age: Modern file encryption using GitHub SSH keys
-# yq: YAML parser for user group expansion
-
-# age のインストール
-ARG AGE_VERSION=1.2.0
-RUN ARCH=$(case "${TARGETARCH}" in \
-        "amd64") echo "amd64" ;; \
-        "arm64") echo "arm64" ;; \
-        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac) && \
-    curl -fL -o /tmp/age.tar.gz "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-${ARCH}.tar.gz" && \
-    tar xzf /tmp/age.tar.gz -C /tmp/ && \
-    mv /tmp/age/age /usr/local/bin/ && \
-    mv /tmp/age/age-keygen /usr/local/bin/ && \
-    chmod +x /usr/local/bin/age /usr/local/bin/age-keygen && \
-    rm -rf /tmp/age /tmp/age.tar.gz
-
-# gocryptfs のインストール
-ARG GOCRYPTFS_VERSION=2.6.1
-RUN ARCH=$(case "${TARGETARCH}" in \
-        "amd64") echo "amd64" ;; \
-        "arm64") echo "arm64" ;; \
-        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac) && \
-    curl -fL -o /tmp/gocryptfs.tar.gz "https://github.com/rfjakob/gocryptfs/releases/download/v${GOCRYPTFS_VERSION}/gocryptfs_v${GOCRYPTFS_VERSION}_linux-static_${ARCH}.tar.gz" && \
-    tar xzf /tmp/gocryptfs.tar.gz -C /tmp/ && \
-    mv /tmp/gocryptfs /usr/local/bin/ && \
-    ln -s /usr/local/bin/gocryptfs /usr/bin/gocryptfs && \
-    chmod +x /usr/local/bin/gocryptfs && \
-    rm -f /tmp/gocryptfs.tar.gz /tmp/gocryptfs.1
 
 # yq のインストール
 COPY --from=yq-source /usr/bin/yq /usr/local/bin/yq
@@ -543,20 +492,6 @@ RUN mkdir -p /var/lib/redis && \
 # RedisInsight データディレクトリの権限設定
 # /data: RedisInsight の設定・ログ保存先（デフォルト）
 RUN chown -R ${DUMMY_UID}:${DUMMY_GID} /data /usr/src/app
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# docker buildx CLI plugin (コンテナ内 docker buildx history 用)
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-ARG DOCKER_BUILDX_VERSION=0.21.0
-RUN ARCH=$(case "${TARGETARCH}" in \
-        "amd64") echo "amd64" ;; \
-        "arm64") echo "arm64" ;; \
-        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac) && \
-    mkdir -p /usr/local/lib/docker/cli-plugins && \
-    curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-buildx \
-      "https://github.com/docker/buildx/releases/download/v${DOCKER_BUILDX_VERSION}/buildx-v${DOCKER_BUILDX_VERSION}.linux-${ARCH}" && \
-    chmod +x /usr/local/lib/docker/cli-plugins/docker-buildx
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # [General user operations]
@@ -720,20 +655,13 @@ ENTRYPOINT ["/init"]
 # s6-overlay を PID 1 として起動（/init）
 # v10設計: s6-overlay が以下のサービスを管理
 #   - docker-entrypoint (oneshot): 初期化処理（Phase 1-5）
-#   - docker-sock-proxy (longrun): docker-host.sock -> docker.sock の境界プロキシ中継
-#   - supervisord (longrun): code-server等のプロセス管理
+#   - supervisord (longrun): Feature と各自のリポジトリのサービスのプロセス管理
+#   Docker ソケットの中継・autofs・共有リポジトリの初期化は、それぞれの Feature が s6 のサービスを足す
 #   - process-compose (longrun): TUIプロセス管理
 
 # 一般ユーザーに切り替え
 # USER ${UNAME}
 # WORKDIR /home/${UNAME}
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# autofs wrapper and configuration
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-COPY .devcontainer/config/autofs/mount.gocryptfs /sbin/mount.gocryptfs
-RUN chmod +x /sbin/mount.gocryptfs \
-    && echo "/- /etc/auto.crypt-direct --timeout=300" >> /etc/auto.master
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Contract 1: places where Features and users plug services in

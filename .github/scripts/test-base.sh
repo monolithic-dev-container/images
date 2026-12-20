@@ -78,6 +78,10 @@ printf 'version: "0.5"\nprocesses:\n  mineproc:\n    command: "sleep 200000"\n' 
 chmod -R a+rX "${ws}"
 if run "${ws}"; then
   expect "contract" "$(docker exec mdc-t cat /etc/mdc/contract)" "1"
+  # Parts that moved to Features are not in the image (v0.2.0).
+  expect "commands that moved to Features" "$(docker exec mdc-t sh -c 'for c in code-server docker gocryptfs age automount socat; do command -v "$c"; done' | tr '\n' ' ')" ""
+  expect "s6 services that moved to Features" "$(docker exec mdc-t sh -c 'ls -d /etc/s6-overlay/s6-rc.d/docker-sock-proxy /etc/s6-overlay/s6-rc.d/autofs-setup /etc/s6-overlay/s6-rc.d/autofs-daemon /sbin/mount.gocryptfs 2>/dev/null' | tr '\n' ' ')" ""
+  expect "seed.conf loads (fallback with only safe.d)" "$(docker exec mdc-t env UNAME=mdc MDC_REPO_ROOT=ws /usr/bin/python3 -W ignore -c 'from supervisor.options import ServerOptions; o = ServerOptions(); o.realize(args=["-c", "/etc/supervisor/seed.conf"]); print("ok")' 2>&1)" "ok"
   expect "supervisord config" "$(docker exec mdc-t readlink /etc/supervisor/supervisord.conf)" "/etc/supervisor/mdc-layered.conf"
   expect "user's supervisord program" "$(state_of mine)" "RUNNING"
   case "$(pc_processes)" in *mineproc*) ok "user's process-compose process listed";; *) ng "process-compose processes: '$(pc_processes)'";; esac

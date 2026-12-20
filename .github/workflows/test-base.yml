@@ -58,3 +58,26 @@ jobs:
 
       - name: Start and check
         run: bash .github/scripts/test-base.sh mdc-base:test
+
+      # The parts that left the base (code-server, sshd, the Docker socket relay,
+      # encrypted directories, host-shared repositories) come back from their
+      # Features: build the finished image the way a repository using the base
+      # does, and check each part. The Features are taken from
+      # monolithic-dev-container/features at the commit in .github/features-ref.
+      - name: Read the Features commit
+        id: features
+        run: echo "ref=$(tr -d '[:space:]' < .github/features-ref)" >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout the Features
+        uses: actions/checkout@v4
+        with:
+          repository: monolithic-dev-container/features
+          ref: ${{ steps.features.outputs.ref }}
+          path: features-src
+          persist-credentials: false
+
+      - name: Install the Dev Container CLI
+        run: npm install -g @devcontainers/cli@0.93.0
+
+      - name: Build with the Features, start and check
+        run: bash .github/scripts/test-with-features.sh mdc-base:test "${GITHUB_WORKSPACE}/features-src"
