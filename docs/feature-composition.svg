@@ -1,6 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800" font-family="Hiragino Sans, Noto Sans CJK JP, Yu Gothic, WenQuanYi Zen Hei, sans-serif" font-size="16">
 <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#000"/></marker></defs>
 <rect width="1200" height="800" fill="#fff"/>
+<rect x="52" y="18" width="1120" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<rect x="46" y="24" width="1120" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
 <rect x="40" y="30" width="1120" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
 <text x="600" y="58" font-size="16" text-anchor="middle" dominant-baseline="middle" fill="#000">ベース</text>
 <polygon points="33.0,198.0 52.6,170.0 147.4,170.0 167.0,198.0 147.4,226.0 52.6,226.0" fill="#fff" stroke="#000" stroke-width="1.6"/>
@@ -32,41 +34,57 @@
 <line x1="490" y1="226" x2="880.0" y2="318.0" stroke="#000" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
 <line x1="710" y1="226" x2="912.0" y2="311.9" stroke="#000" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
 <line x1="850" y1="226" x2="942.0" y2="309.4" stroke="#000" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
-<line x1="240" y1="370" x2="240.0" y2="439.0" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<line x1="240" y1="370" x2="240.0" y2="426.0" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="162" y="428" width="180" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<rect x="156" y="434" width="180" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
 <rect x="150" y="440" width="180" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
-<rect x="156" y="446" width="168" height="44" fill="none" stroke="#000" stroke-width="1.2"/>
 <text x="240" y="468.0" font-size="16" text-anchor="middle" dominant-baseline="middle" fill="#000">完成品</text>
-<line x1="600" y1="370" x2="600.0" y2="439.0" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<line x1="600" y1="370" x2="600.0" y2="426.0" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="522" y="428" width="180" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<rect x="516" y="434" width="180" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
 <rect x="510" y="440" width="180" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
-<rect x="516" y="446" width="168" height="44" fill="none" stroke="#000" stroke-width="1.2"/>
 <text x="600" y="468.0" font-size="16" text-anchor="middle" dominant-baseline="middle" fill="#000">完成品</text>
-<line x1="960" y1="370" x2="960.0" y2="439.0" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<line x1="960" y1="370" x2="960.0" y2="426.0" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="882" y="428" width="180" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<rect x="876" y="434" width="180" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
 <rect x="870" y="440" width="180" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
-<rect x="876" y="446" width="168" height="44" fill="none" stroke="#000" stroke-width="1.2"/>
 <text x="960" y="468.0" font-size="16" text-anchor="middle" dominant-baseline="middle" fill="#000">完成品</text>
-<line x1="240" y1="496" x2="240.0" y2="579.0" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
-<polygon points="170,580 310,580 340,636 140,636" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<line x1="240" y1="496" x2="240" y2="565" stroke="#000" stroke-width="3"/>
+<polyline points="231,553 240,565 249,553" fill="none" stroke="#000" stroke-width="3"/>
+<polygon points="145,580 157,568 347,568 335,580" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<polygon points="335,580 347,568 347,624 335,636" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<rect x="145" y="580" width="190" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
 <text x="240" y="608.0" font-size="16" text-anchor="middle" dominant-baseline="middle" fill="#000">k8s の Pod</text>
-<line x1="600" y1="496" x2="600.0" y2="579.0" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
-<polygon points="530,580 670,580 700,636 500,636" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<line x1="600" y1="496" x2="600" y2="565" stroke="#000" stroke-width="3"/>
+<polyline points="591,553 600,565 609,553" fill="none" stroke="#000" stroke-width="3"/>
+<polygon points="505,580 517,568 707,568 695,580" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<polygon points="695,580 707,568 707,624 695,636" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<rect x="505" y="580" width="190" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
 <text x="600" y="608.0" font-size="16" text-anchor="middle" dominant-baseline="middle" fill="#000">Linux VM</text>
-<line x1="960" y1="496" x2="960.0" y2="579.0" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
-<polygon points="890,580 1030,580 1060,636 860,636" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<line x1="960" y1="496" x2="960" y2="565" stroke="#000" stroke-width="3"/>
+<polyline points="951,553 960,565 969,553" fill="none" stroke="#000" stroke-width="3"/>
+<polygon points="865,580 877,568 1067,568 1055,580" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<polygon points="1055,580 1067,568 1067,624 1055,636" fill="#fff" stroke="#000" stroke-width="1.6"/>
+<rect x="865" y="580" width="190" height="56" fill="#fff" stroke="#000" stroke-width="1.6"/>
 <text x="960" y="608.0" font-size="16" text-anchor="middle" dominant-baseline="middle" fill="#000">Mac の VS Code</text>
 <line x1="40" y1="670" x2="1160" y2="670" stroke="#000" stroke-width="0.8"/>
-<rect x="50" y="688" width="40" height="24" fill="#fff" stroke="#000" stroke-width="1.4"/>
-<text x="100" y="700" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">共通のイメージ</text>
-<polygon points="245,700 253,688 277,688 285,700 277,712 253,712" fill="#fff" stroke="#000" stroke-width="1.4"/>
-<text x="295" y="700" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">部品</text>
-<ellipse cx="385" cy="700" rx="20" ry="12" fill="#fff" stroke="#000" stroke-width="1.4"/>
-<text x="415" y="700" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">処理</text>
-<rect x="485" y="688" width="40" height="24" fill="#fff" stroke="#000" stroke-width="1.4"/>
-<rect x="489" y="692" width="32" height="16" fill="none" stroke="#000" stroke-width="1"/>
-<text x="535" y="700" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">組み上がったイメージ</text>
-<polygon points="733,688 757,688 765,712 725,712" fill="#fff" stroke="#000" stroke-width="1.4"/>
-<text x="775" y="700" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">動かす場所</text>
+<rect x="56" y="685" width="34" height="20" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<rect x="53" y="688" width="34" height="20" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<rect x="50" y="691" width="34" height="20" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="100" y="700" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">イメージ</text>
+<polygon points="200,700 208,688 232,688 240,700 232,712 208,712" fill="#fff" stroke="#000" stroke-width="1.4"/>
+<text x="250" y="700" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">部品</text>
+<ellipse cx="340" cy="700" rx="20" ry="12" fill="#fff" stroke="#000" stroke-width="1.4"/>
+<text x="370" y="700" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">処理</text>
+<polygon points="440,692 446,686 478,686 472,692" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<polygon points="472,692 478,686 478,706 472,712" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<rect x="440" y="692" width="32" height="20" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="490" y="700" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">動かす場所</text>
 <line x1="50" y1="745" x2="88" y2="745" stroke="#000" stroke-width="1.6" marker-end="url(#ah)"/>
-<text x="100" y="745" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">流れ（必ず載る）</text>
-<line x1="260" y1="745" x2="298" y2="745" stroke="#000" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
-<text x="310" y="745" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">流れ（選べば載る）</text>
+<text x="100" y="745" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">データの流れ</text>
+<line x1="230" y1="745" x2="268" y2="745" stroke="#000" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<text x="280" y="745" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">選んだときだけの流れ</text>
+<line x1="470" y1="745" x2="508" y2="745" stroke="#000" stroke-width="3"/>
+<polyline points="496,736 508,745 496,754" fill="none" stroke="#000" stroke-width="3"/>
+<text x="520" y="745" font-size="14" text-anchor="start" dominant-baseline="middle" fill="#000">動かす</text>
 </svg>
