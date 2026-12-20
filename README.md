@@ -15,6 +15,20 @@ Pin by digest in your downstream `Dockerfile`:
 FROM ghcr.io/monolithic-dev-container/base@sha256:<digest>
 ```
 
+## What is in the image, and what comes from Features
+
+The image holds what every setup (VS Code on a Mac, Docker Compose on Linux, a Kubernetes Pod) needs: the OS and its tools, the user `mdc` (UID and GID 10000), s6-overlay, supervisord, process-compose, mise, and the log forwarder. Parts that only some setups need are [Features](https://github.com/monolithic-dev-container/features); add the ones you use to `devcontainer.json`:
+
+| Part | Feature |
+| --- | --- |
+| code-server | `ghcr.io/monolithic-dev-container/features/code-server` |
+| SSH server | `ghcr.io/monolithic-dev-container/features/sshd` |
+| Docker CLI and the relay of the host's Docker socket | `ghcr.io/monolithic-dev-container/features/docker-socket` |
+| Encrypted directories (gocryptfs, age, autofs, `crypt-*`) | `ghcr.io/monolithic-dev-container/features/encrypted-dirs` |
+| Wiring of repositories the host bind-mounts | `ghcr.io/monolithic-dev-container/features/host-repos` |
+
+Up to `v0.2.0-rc1` the image carried all but the SSH server itself.
+
 ## Services: Features and your own snippets (contract 1)
 
 The image writes its contract version to `/etc/mdc/contract` (an integer, now `1`). A Dev Container Feature that relies on the layout below checks this number in its `install.sh` and stops the build when the base is older than it needs. The number goes up only when this layout changes in a way that breaks Features.

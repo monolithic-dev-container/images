@@ -7,7 +7,7 @@
 #
 # 選び方（契約 1。/etc/mdc/contract）:
 #   1. 旧来の形: <リポジトリ>/workloads/supervisord/project.conf があれば、それを使う。
-#      [supervisord] と [supervisorctl] の節が無ければ seed.conf（code-server だけ）。
+#      [supervisord] と [supervisorctl] の節が無ければ seed.conf（安全モードと同じく /etc/supervisor/safe.d/*.conf だけ）。
 #      旧来の形では、Feature の断片も各自の conf.d も読まない。
 #   2. 重ねる形: project.conf が無ければ mdc-layered.conf を使う。
 #      Feature の断片（/etc/supervisor/features.d/*.conf）と、各自の断片

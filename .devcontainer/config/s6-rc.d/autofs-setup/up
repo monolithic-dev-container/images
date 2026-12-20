@@ -1,2 +1,0 @@
-foreground { echo "Setting up autofs direct map..." }
-/etc/s6-overlay/scripts/autofs-setup.sh
