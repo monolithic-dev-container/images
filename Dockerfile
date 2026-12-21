@@ -684,6 +684,6 @@ ENTRYPOINT ["/init"]
 #       workloads/process-compose/*.yaml
 COPY .devcontainer/config/supervisord/layered.conf /etc/supervisor/mdc-layered.conf
 COPY .devcontainer/config/supervisord/safe.conf /etc/supervisor/mdc-safe.conf
-COPY --chmod=755 .devcontainer/build/mdc-supervisord-config .devcontainer/build/mdc-process-compose-files /usr/local/bin/
+COPY --chmod=755 .devcontainer/build/mdc-supervisord-config .devcontainer/build/mdc-process-compose-files .devcontainer/build/mdc-check-startup /usr/local/bin/
 RUN mkdir -p /etc/supervisor/features.d /etc/supervisor/safe.d /etc/process-compose/features.d /etc/mdc \
     && echo 1 > /etc/mdc/contract
