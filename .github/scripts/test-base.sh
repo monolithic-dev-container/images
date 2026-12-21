@@ -85,6 +85,14 @@ if run "${ws}"; then
   expect "supervisord config" "$(docker exec mdc-t readlink /etc/supervisor/supervisord.conf)" "/etc/supervisor/mdc-layered.conf"
   expect "user's supervisord program" "$(state_of mine)" "RUNNING"
   case "$(pc_processes)" in *mineproc*) ok "user's process-compose process listed";; *) ng "process-compose processes: '$(pc_processes)'";; esac
+  # docker-entrypoint reads every file in /run/s6/container_environment, and
+  # 10-setup-mise-env rewrites them (PATH included). Run side by side, the
+  # entrypoint could read a PATH that was just emptied and stop at "basename:
+  # No such file or directory". The mise step must start only after it.
+  log_text="$(docker logs mdc-t 2>&1)"
+  ep_line="$(grep -n 'service docker-entrypoint successfully started' <<< "${log_text}" | head -n 1 | cut -d: -f1)"
+  mise_line="$(grep -n 'service 10-setup-mise-env: starting' <<< "${log_text}" | head -n 1 | cut -d: -f1)"
+  if [ -n "${ep_line}" ] && [ -n "${mise_line}" ] && [ "${ep_line}" -lt "${mise_line}" ]; then ok "10-setup-mise-env starts after docker-entrypoint finished"; else ng "start order: docker-entrypoint done at line '${ep_line}', 10-setup-mise-env starting at line '${mise_line}'"; fi
   if docker exec mdc-t mdc-check-startup >/dev/null 2>&1; then ok "mdc-check-startup passes when everything is up"; else ng "mdc-check-startup failed on a good start: $(docker exec mdc-t mdc-check-startup 2>&1 | tail -n 3 | tr '\n' ' ')"; fi
 else
   ng "did not come up (layered)"
