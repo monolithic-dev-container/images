@@ -99,8 +99,17 @@ printf 'version: "0.5"\nprocesses:\n  bad:\n    command: x\n    depends_on:\n   
 chmod -R a+rX "${ws}"
 if run "${ws}"; then
   expect "supervisord config (safe mode)" "$(docker exec mdc-t readlink /etc/supervisor/supervisord.conf)" "/etc/supervisor/mdc-safe.conf"
-  sleep 3
-  if docker logs mdc-t 2>&1 | grep -q 'mdc-process-compose-files: WARNING: SAFE MODE'; then ok "process-compose left the broken file out"; else ng "no process-compose safe mode in the log"; fi
+  # Read the whole log into a variable before grep. With pipefail, piping
+  # docker logs into grep -q fails at random: grep exits at the first match,
+  # docker logs is killed by SIGPIPE and the pipeline reports no match.
+  # process-compose is its own s6 service, so also wait for its line.
+  found=no
+  for _ in $(seq 1 30); do
+    log_text="$(docker logs mdc-t 2>&1)"
+    if grep -q 'mdc-process-compose-files: WARNING: SAFE MODE' <<< "${log_text}"; then found=yes; break; fi
+    sleep 1
+  done
+  if [ "${found}" = yes ]; then ok "process-compose left the broken file out"; else ng "no process-compose safe mode in the log after 30s"; fi
 else
   ng "did not come up (safe mode)"
 fi
