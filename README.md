@@ -49,6 +49,10 @@ A Feature that adds an s6 service may depend on the base's `docker-entrypoint` o
 - Safe mode: when the layered supervisord configuration cannot be loaded, supervisord starts with `/etc/supervisor/mdc-safe.conf`, which reads only `/etc/supervisor/safe.d/*.conf` (Features that give you an editor put a snippet there). When your process-compose files cannot be loaded together, they are left out and only the seed and Feature files are used. The container log says `SAFE MODE` and names the file that failed.
 - Legacy layout: if your repository has `workloads/supervisord/project.conf`, supervisord uses that single file as before and reads neither the Feature snippets nor `conf.d`. Remove `project.conf` to switch to the layered form. A legacy `workloads/process-compose/project.yaml` is simply one of your files and is layered on top of the Features.
 
+## Checking that the container finished starting
+
+A failed start shows only in the container log: `docker compose up -d` and the Dev Containers extension still report success. `mdc-check-startup` tells whether the start finished: it waits until the s6-overlay services `supervisord` and `process-compose` are up and every supervisord program has left `STARTING`, then exits 0 only when every program is `RUNNING`. Otherwise it lists what is down or not running and exits 1. Run it at the end of your post-attach step so that the steps after it stop. It talks to supervisord, so run it as root or as a user in the `supervisor` group. `MDC_STARTUP_S6_WAIT_SEC` (default 90) and `MDC_STARTUP_SUPERVISOR_WAIT_SEC` (default 60) set how long it waits.
+
 ## License
 
 MIT License. See [LICENSE](LICENSE).

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# mdc-check-startup: tells whether the container finished starting, and why not.
+#
+# A failed start only shows in the container log: `docker compose up -d` and the
+# Dev Containers extension still report success. Repositories run this at the end of
+# their post-attach step (or by hand) so that a broken start stops the steps after it.
+#
+# It checks, in order:
+#   1. the s6-overlay services supervisord and process-compose are up
+#      (if s6-rc has finished and one is still down, waiting will not bring it up)
+#   2. every supervisord program has left STARTING/BACKOFF and is RUNNING
+# Exit 0 when both hold, 1 otherwise, with the failures and where to look.
+#
+# MDC_STARTUP_S6_WAIT_SEC (default 90) and MDC_STARTUP_SUPERVISOR_WAIT_SEC (default 60)
+# set how long each step waits.
+set -uo pipefail
+
+s6_wait="${MDC_STARTUP_S6_WAIT_SEC:-90}"
+sv_wait="${MDC_STARTUP_SUPERVISOR_WAIT_SEC:-60}"
+s6_rc=/command/s6-rc
+required="supervisord process-compose"
+failures=()
+
+report() {
+  echo "mdc-check-startup: the container did not finish starting:"
+  local f
+  for f in "${failures[@]}"; do echo "  - ${f}"; done
+  echo "  Container log (on the host): docker logs <container>"
+  echo "  supervisord programs' logs: /var/log/supervisor/"
+}
+
+down_services() {
+  local up s
+  up="$("${s6_rc}" -a list 2>/dev/null)"
+  for s in ${required}; do
+    grep -qx "${s}" <<< "${up}" || printf '%s ' "${s}"
+  done
+}
+
+start=${SECONDS}
+missing="$(down_services)"
+while [ -n "${missing}" ]; do
+  elapsed=$((SECONDS - start))
+  # Give s6-rc a few seconds to begin; after it has ended, a down service stays down.
+  if [ "${elapsed}" -ge 5 ] && ! pgrep -x s6-rc >/dev/null 2>&1; then break; fi
+  [ "${elapsed}" -lt "${s6_wait}" ] || break
+  sleep 2
+  missing="$(down_services)"
+done
+if [ -n "${missing}" ]; then
+  failures+=("s6-overlay services not up: ${missing% }")
+  stopped="$("${s6_rc}" -da list 2>/dev/null | grep -vxE 's6rc-fdholder|s6rc-oneshot-runner|legacy-services|supervisord|process-compose' | tr '\n' ' ')"
+  [ -z "${stopped// /}" ] || failures+=("services that did not start: ${stopped% }")
+  report
+  exit 1
+fi
+echo "mdc-check-startup: supervisord and process-compose are up"
+
+start=${SECONDS}
+while :; do
+  status="$(supervisorctl status 2>&1)"
+  connected=true
+  grep -qiE 'refused connection|no such file|unix:///' <<< "${status}" && connected=false
+  pending="$(awk '$2 == "STARTING" || $2 == "BACKOFF" { print $1 }' <<< "${status}")"
+  if ${connected} && [ -z "${pending}" ]; then break; fi
+  [ $((SECONDS - start)) -lt "${sv_wait}" ] || break
+  sleep 2
+done
+if ! ${connected}; then
+  failures+=("cannot reach supervisord: $(head -n 1 <<< "${status}")")
+else
+  not_running="$(awk '$2 != "RUNNING" { printf "%s (%s) ", $1, $2 }' <<< "${status}")"
+  [ -z "${not_running}" ] || failures+=("supervisord programs not RUNNING: ${not_running% }")
+fi
+if [ ${#failures[@]} -gt 0 ]; then
+  report
+  exit 1
+fi
+echo "mdc-check-startup: every supervisord program is RUNNING"

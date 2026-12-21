@@ -85,8 +85,23 @@ if run "${ws}"; then
   expect "supervisord config" "$(docker exec mdc-t readlink /etc/supervisor/supervisord.conf)" "/etc/supervisor/mdc-layered.conf"
   expect "user's supervisord program" "$(state_of mine)" "RUNNING"
   case "$(pc_processes)" in *mineproc*) ok "user's process-compose process listed";; *) ng "process-compose processes: '$(pc_processes)'";; esac
+  if docker exec mdc-t mdc-check-startup >/dev/null 2>&1; then ok "mdc-check-startup passes when everything is up"; else ng "mdc-check-startup failed on a good start: $(docker exec mdc-t mdc-check-startup 2>&1 | tail -n 3 | tr '\n' ' ')"; fi
 else
   ng "did not come up (layered)"
+fi
+
+# ---------------------------------------------------------------------------
+# 1b. A program that cannot start: mdc-check-startup reports it
+# ---------------------------------------------------------------------------
+ws="${WORK}/fatal"
+mkdir -p "${ws}/workloads/supervisord/conf.d"
+printf '[program:dies]\ncommand=/bin/false\nautostart=true\nstartretries=0\nstartsecs=1\n' > "${ws}/workloads/supervisord/conf.d/dies.conf"
+chmod -R a+rX "${ws}"
+if run "${ws}"; then
+  out="$(docker exec -e MDC_STARTUP_SUPERVISOR_WAIT_SEC=30 mdc-t mdc-check-startup 2>&1)"; rc=$?
+  if [ "${rc}" -ne 0 ] && grep -q 'dies (FATAL)' <<< "${out}"; then ok "mdc-check-startup fails and names the FATAL program"; else ng "mdc-check-startup with a FATAL program: rc=${rc}, output: $(tail -n 3 <<< "${out}" | tr '\n' ' ')"; fi
+else
+  ng "did not come up (fatal program)"
 fi
 
 # ---------------------------------------------------------------------------
