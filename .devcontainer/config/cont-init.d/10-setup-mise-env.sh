@@ -48,8 +48,11 @@ while IFS= read -r line; do
     # 値のクォートを除去
     value=$(echo "$value" | sed "s/^['\"]//;s/['\"]$//")
 
-    # s6 環境変数に書き込み
-    printf "%s" "$value" > "/run/s6/container_environment/$key"
+    # s6 環境変数に書き込む。with-contenv（s6-envdir）はどのサービスの起動でもこの
+    # ディレクトリを全部読むので、書き換え途中の空のファイルを読ませないよう、隠しファイル
+    # （s6-envdir も docker-entrypoint も読まない）に書いてから置き換える。
+    printf "%s" "$value" > "/run/s6/container_environment/.$key.tmp"
+    mv -f "/run/s6/container_environment/.$key.tmp" "/run/s6/container_environment/$key"
     echo "  Set $key"
 done <<< "${MISE_ENV_OUTPUT}"
 

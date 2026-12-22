@@ -655,6 +655,8 @@ ENTRYPOINT ["/init"]
 # s6-overlay を PID 1 として起動（/init）
 # v10設計: s6-overlay が以下のサービスを管理
 #   - docker-entrypoint (oneshot): 初期化処理（Phase 1-5）
+#   - 10-setup-mise-env (oneshot): mise の環境変数を s6 の環境変数に書く。docker-entrypoint の後に動く
+#     （docker-entrypoint は s6 の環境変数を全部読むので、並んで動くと書き換え途中の PATH を読む）
 #   - supervisord (longrun): Feature と各自のリポジトリのサービスのプロセス管理
 #   Docker ソケットの中継・autofs・共有リポジトリの初期化は、それぞれの Feature が s6 のサービスを足す
 #   - process-compose (longrun): TUIプロセス管理
